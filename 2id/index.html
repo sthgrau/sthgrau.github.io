@@ -1,0 +1,1112 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SPA Demo App</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <style>
+        /* Define CSS variables for theming */
+        :root {
+            --bg-color: #f4f4f4;
+            --text-color: #333;
+            --header-bg: #007bff;
+            --header-text: white;
+            --table-border: #ddd;
+            --table-header-bg: #eee;
+            --preview-bg: white;
+            --button-bg: #007bff;
+            --button-hover-bg: #0056b3;
+            --warning-bg: #ffcc00;
+            --input-bg: white;
+        }
+        [data-theme="dark"] {
+            --bg-color: #1a1a1a;
+            --text-color: #e0e0e0;
+            --header-bg: #004085;
+            --header-text: #e0e0e0;
+            --table-border: #444;
+            --table-header-bg: #333;
+            --preview-bg: #222;
+            --button-bg: #0056b3;
+            --button-hover-bg: #003d82;
+            --warning-bg: #cc9900;
+            --input-bg: #333;
+        }
+        /* Clean, accessible UI styles */
+        body { 
+            font-family: Arial, sans-serif; 
+            margin: 0; 
+            padding: 0; 
+            background: var(--bg-color); 
+            color: var(--text-color); 
+            transition: background 0.3s, color 0.3s;
+        }
+        #app { max-width: 1200px; margin: 0 auto; padding: 20px; }
+        header { 
+            background: var(--header-bg); 
+            color: var(--header-text); 
+            padding: 10px; 
+            display: flex; 
+            justify-content: space-between; 
+            align-items: center; 
+        }
+        header h1 { margin: 0; }
+        nav a { color: var(--header-text); margin-left: 10px; text-decoration: none; }
+        .theme-toggle { 
+            background: none; 
+            border: none; 
+            color: var(--header-text); 
+            cursor: pointer; 
+            font-size: 1em; 
+            margin-left: 10px; 
+        }
+        .warning { 
+            background: var(--warning-bg); 
+            padding: 10px; 
+            text-align: center; 
+            font-weight: bold; 
+        }
+        table { width: 100%; border-collapse: collapse; margin: 20px 0; }
+        th, td { border: 1px solid var(--table-border); padding: 8px; text-align: left; }
+        th { background: var(--table-header-bg); }
+        form { max-width: 600px; margin: 20px 0; }
+        label { display: block; margin: 10px 0 5px; }
+        input, textarea, select { 
+            width: 100%; 
+            padding: 8px; 
+            box-sizing: border-box; 
+            background: var(--input-bg); 
+            color: var(--text-color); 
+            border: 1px solid var(--table-border); 
+        }
+        button { 
+            padding: 10px 20px; 
+            background: var(--button-bg); 
+            color: var(--header-text); 
+            border: none; 
+            cursor: pointer; 
+            margin-right: 10px; 
+        }
+        button:hover { background: var(--button-hover-bg); }
+        .breadcrumb { margin: 10px 0; font-size: 0.9em; }
+        .preview { 
+            border: 1px solid var(--table-border); 
+            padding: 20px; 
+            background: var(--preview-bg); 
+        }
+        .preview img { max-width: 200px; }
+        .qr-code { border: 4px solid white; background: white; display: inline-block; }
+        .error { color: #ff4444; }
+        .success { color: #00cc00; }
+        .donate-section { margin-top: 20px; border-top: 1px solid var(--table-border); padding-top: 20px; }
+        .quick-buttons button { margin-right: 5px; }
+        .error-message { color: #ff4444; text-align: center; margin: 20px; }
+        /* Responsive */
+        @media (max-width: 768px) { #app { padding: 10px; } }
+        /* Print styles (force light theme for print) */
+        @media print {
+            body { background: white; color: black; }
+            header, nav, .breadcrumb, button:not(.print-btn), .warning, .donate-section { display: none; }
+            .preview { border: none; background: white; }
+            .qr-code { border: 4px solid white; }
+        }
+        /* ID card styles for print */
+        .id-card { 
+            width: 105mm; 
+            height: 148mm; 
+            border: 1px solid black; 
+            padding: 10mm; 
+            background: white; 
+            text-align: center; 
+            page-break-after: always; 
+        }
+        .id-card img { max-width: 50mm; height: auto; }
+        .id-card h2 { margin: 5mm 0; }
+        .id-card .qr-code { margin: 10mm auto; display: block; }
+    </style>
+</head>
+<body>
+    <div id="app"></div>
+    <script>
+        // Main App module
+        const App = (function() {
+            // Theme Module
+            const Theme = {
+                init() {
+                    console.log('DEBUG: Initializing theme');
+                    const savedTheme = localStorage.getItem('theme') || 'dark'; // Default to dark mode
+                    document.documentElement.setAttribute('data-theme', savedTheme);
+                    localStorage.setItem('theme', savedTheme);
+                },
+                toggle() {
+                    console.log('DEBUG: Toggling theme');
+                    const current = document.documentElement.getAttribute('data-theme') || 'dark';
+                    const newTheme = current === 'light' ? 'dark' : 'light';
+                    document.documentElement.setAttribute('data-theme', newTheme);
+                    localStorage.setItem('theme', newTheme);
+                }
+            };
+
+            // DB Module
+            const DB = {
+                db: null,
+                async open() {
+                    console.log('DEBUG: Opening IndexedDB');
+                    try {
+                        return new Promise((resolve, reject) => {
+                            const request = indexedDB.open('spa-demo-db', 2);
+                            request.onupgradeneeded = (e) => {
+                                console.log('DEBUG: Upgrading DB schema, old version:', e.oldVersion);
+                                const db = e.target.result;
+                                const oldVersion = e.oldVersion;
+                                if (oldVersion < 1) {
+                                    db.createObjectStore('meta', { keyPath: 'key' });
+                                    const orgStore = db.createObjectStore('organizations', { keyPath: 'id' });
+                                    orgStore.createIndex('username', 'username', { unique: true });
+                                    const peopleStore = db.createObjectStore('people', { keyPath: '_key' });
+                                    peopleStore.createIndex('username', 'username', { unique: true });
+                                    peopleStore.createIndex('orgId', 'orgId');
+                                    db.createObjectStore('usernames', { keyPath: 'username' });
+                                }
+                                if (oldVersion < 2) {
+                                    const donationsStore = db.createObjectStore('donations', { keyPath: 'id', autoIncrement: true });
+                                    donationsStore.createIndex('personId', 'personId');
+                                    donationsStore.createIndex('orgId', 'orgId');
+                                }
+                            };
+                            request.onsuccess = (e) => {
+                                this.db = e.target.result;
+                                console.log('DEBUG: DB opened successfully');
+                                resolve();
+                            };
+                            request.onerror = (e) => {
+                                console.error('DEBUG: DB open error:', e);
+                                reject(e);
+                            };
+                        });
+                    } catch (error) {
+                        console.error('DEBUG: Error opening DB:', error);
+                        app.innerHTML = `<div class="error-message">Failed to initialize database: ${error.message}</div>`;
+                        throw error;
+                    }
+                },
+                async seedIfEmpty() {
+                    try {
+                        const orgCount = await this.count('organizations');
+                        if (orgCount > 0) {
+                            console.log('DEBUG: DB already seeded, skipping');
+                            return;
+                        }
+                        console.log('DEBUG: Seeding DB');
+                        await this.put('organizations', { 
+                            id: 100, 
+                            name: 'Acme Inc', 
+                            description: '', 
+                            socialLinks: { twitter: '', linkedin: '' }, 
+                            certificationLevel: 0, 
+                            logo: '', 
+                            username: 'acme', 
+                            password: 'acme' 
+                        });
+                        await this.put('people', { 
+                            _key: 'org_100_person_1000', 
+                            id: 1000, 
+                            orgId: 100, 
+                            name: 'Road Runner', 
+                            title: 'President', 
+                            description: '', 
+                            socialLinks: { twitter: '', linkedin: '' }, 
+                            photo: '', 
+                            username: 'rr', 
+                            password: 'rr' 
+                        });
+                        await this.put('people', { 
+                            _key: 'org_100_person_1001', 
+                            id: 1001, 
+                            orgId: 100, 
+                            name: 'Wile E Coyote', 
+                            title: 'Contractor', 
+                            description: '', 
+                            socialLinks: { twitter: '', linkedin: '' }, 
+                            photo: '', 
+                            username: 'coyote', 
+                            password: 'coyote' 
+                        });
+                        await this.put('usernames', { username: 'acme', type: 'org', ref: 100 });
+                        await this.put('usernames', { username: 'rr', type: 'person', ref: { orgId: 100, id: 1000 } });
+                        await this.put('usernames', { username: 'coyote', type: 'person', ref: { orgId: 100, id: 1001 } });
+                        await this.put('meta', { key: 'orgIdCounter', value: 101 });
+                        await this.put('meta', { key: 'globalNoOrgPersonCounter', value: 10000 });
+                        await this.put('meta', { key: 'peopleCounter_100', value: 1002 });
+                        const now = new Date().toISOString();
+                        await this.put('donations', { personId: 1000, orgId: 100, amount: 5.00, paymentType: 'Card', location: 'New York', createdAt: now });
+                        await this.put('donations', { personId: 1000, orgId: 100, amount: 1.00, paymentType: 'Cash', location: 'withheld', createdAt: now });
+                        await this.put('donations', { personId: 1001, orgId: 100, amount: 20.00, paymentType: 'Other', location: 'New York', createdAt: now });
+                        await this.put('donations', { personId: 1001, orgId: 100, amount: 5.00, paymentType: 'Card', location: 'withheld', createdAt: now });
+                        console.log('DEBUG: DB seeded successfully');
+                    } catch (error) {
+                        console.error('DEBUG: Error seeding DB:', error);
+                        app.innerHTML = `<div class="error-message">Failed to seed database: ${error.message}</div>`;
+                        throw error;
+                    }
+                },
+                transaction(storeName, mode = 'readonly') {
+                    console.log(`DEBUG: Opening transaction on ${storeName}, mode: ${mode}`);
+                    return this.db.transaction(storeName, mode).objectStore(storeName);
+                },
+                async get(storeName, key) {
+                    console.log(`DEBUG: Getting from ${storeName}, key: ${key}`);
+                    try {
+                        return await new Promise((resolve, reject) => {
+                            const req = this.transaction(storeName).get(key);
+                            req.onsuccess = (e) => {
+                                console.log(`DEBUG: Get ${storeName}/${key} result:`, e.target.result);
+                                resolve(e.target.result);
+                            };
+                            req.onerror = (e) => {
+                                console.error(`DEBUG: Get ${storeName}/${key} error:`, e);
+                                reject(e);
+                            };
+                        });
+                    } catch (error) {
+                        console.error(`DEBUG: Error getting ${storeName}/${key}:`, error);
+                        throw error;
+                    }
+                },
+                async put(storeName, data) {
+                    console.log(`DEBUG: Putting to ${storeName}:`, data);
+                    try {
+                        return await new Promise((resolve, reject) => {
+                            const req = this.transaction(storeName, 'readwrite').put(data);
+                            req.onsuccess = (e) => {
+                                console.log(`DEBUG: Put to ${storeName} succeeded`);
+                                resolve(e);
+                            };
+                            req.onerror = (e) => {
+                                console.error(`DEBUG: Put to ${storeName} error:`, e);
+                                reject(e);
+                            };
+                        });
+                    } catch (error) {
+                        console.error(`DEBUG: Error putting to ${storeName}:`, error);
+                        throw error;
+                    }
+                },
+                async delete(storeName, key) {
+                    console.log(`DEBUG: Deleting from ${storeName}, key: ${key}`);
+                    try {
+                        return await new Promise((resolve, reject) => {
+                            const req = this.transaction(storeName, 'readwrite').delete(key);
+                            req.onsuccess = (e) => {
+                                console.log(`DEBUG: Delete from ${storeName}/${key} succeeded`);
+                                resolve(e);
+                            };
+                            req.onerror = (e) => {
+                                console.error(`DEBUG: Delete from ${storeName}/${key} error:`, e);
+                                reject(e);
+                            };
+                        });
+                    } catch (error) {
+                        console.error(`DEBUG: Error deleting from ${storeName}/${key}:`, error);
+                        throw error;
+                    }
+                },
+                async getAll(storeName, indexName, query) {
+                    console.log(`DEBUG: Getting all from ${storeName}, index: ${indexName}, query: ${query}`);
+                    try {
+                        return await new Promise((resolve, reject) => {
+                            let store = this.transaction(storeName);
+                            if (indexName) store = store.index(indexName);
+                            const req = store.getAll(query);
+                            req.onsuccess = (e) => {
+                                console.log(`DEBUG: Get all from ${storeName} result:`, e.target.result);
+                                resolve(e.target.result);
+                            };
+                            req.onerror = (e) => {
+                                console.error(`DEBUG: Get all from ${storeName} error:`, e);
+                                reject(e);
+                            };
+                        });
+                    } catch (error) {
+                        console.error(`DEBUG: Error getting all from ${storeName}:`, error);
+                        throw error;
+                    }
+                },
+                async count(storeName) {
+                    console.log(`DEBUG: Counting records in ${storeName}`);
+                    try {
+                        return await new Promise((resolve, reject) => {
+                            const req = this.transaction(storeName).count();
+                            req.onsuccess = (e) => {
+                                console.log(`DEBUG: Count in ${storeName}: ${e.target.result}`);
+                                resolve(e.target.result);
+                            };
+                            req.onerror = (e) => {
+                                console.error(`DEBUG: Count in ${storeName} error:`, e);
+                                reject(e);
+                            };
+                        });
+                    } catch (error) {
+                        console.error(`DEBUG: Error counting in ${storeName}:`, error);
+                        throw error;
+                    }
+                },
+                async getNextId(counterKey) {
+                    console.log(`DEBUG: Getting next ID for ${counterKey}`);
+                    try {
+                        let counter = await this.get('meta', counterKey);
+                        if (!counter) {
+                            counter = { key: counterKey, value: parseInt(counterKey.split('_').pop()) + 1 || 100 };
+                            await this.put('meta', counter);
+                        }
+                        const id = counter.value;
+                        counter.value++;
+                        await this.put('meta', counter);
+                        console.log(`DEBUG: Next ID for ${counterKey}: ${id}`);
+                        return id;
+                    } catch (error) {
+                        console.error(`DEBUG: Error getting next ID for ${counterKey}:`, error);
+                        throw error;
+                    }
+                }
+            };
+
+            // Auth Module
+            const Auth = {
+                roleStack: JSON.parse(localStorage.getItem('roleStack')) || [],
+                getCurrentRole() {
+                    console.log('DEBUG: Getting current role:', this.roleStack);
+                    return this.roleStack[this.roleStack.length - 1] || null;
+                },
+                saveStack() {
+                    console.log('DEBUG: Saving role stack:', this.roleStack);
+                    localStorage.setItem('roleStack', JSON.stringify(this.roleStack));
+                },
+                async login(username, password) {
+                    console.log(`DEBUG: Attempting login for username: ${username}`);
+                    try {
+                        if (username === 'root' && password === 'toor') {
+                            this.roleStack = [{ type: 'root' }];
+                            this.saveStack();
+                            console.log('DEBUG: Root login successful');
+                            return true;
+                        }
+                        const userEntry = await DB.get('usernames', username);
+                        if (!userEntry) {
+                            console.log('DEBUG: Username not found:', username);
+                            return false;
+                        }
+                        let entity;
+                        if (userEntry.type === 'org') {
+                            entity = await DB.get('organizations', userEntry.ref);
+                        } else {
+                            const ref = userEntry.ref;
+                            const _key = ref.orgId ? `org_${ref.orgId}_person_${ref.id}` : `person_${ref.id}`;
+                            entity = await DB.get('people', _key);
+                        }
+                        if (!entity) {
+                            console.log('DEBUG: Entity not found for username:', username);
+                            return false;
+                        }
+                        if (entity.password !== password) {
+                            console.log('DEBUG: Invalid password for', username);
+                            return false;
+                        }
+                        this.roleStack = [{ type: userEntry.type, id: userEntry.type === 'org' ? userEntry.ref : userEntry.ref.id, orgId: userEntry.type === 'person' ? userEntry.ref.orgId : null }];
+                        this.saveStack();
+                        console.log('DEBUG: Login successful for', username);
+                        return true;
+                    } catch (error) {
+                        console.error('DEBUG: Login error:', error);
+                        return false;
+                    }
+                },
+                logout() {
+                    console.log('DEBUG: Logging out');
+                    this.roleStack = [];
+                    this.saveStack();
+                    Router.navigate('/login');
+                },
+                impersonate(type, id, orgId = null) {
+                    console.log(`DEBUG: Impersonating ${type} with id ${id}, orgId: ${orgId}`);
+                    this.roleStack.push({ type, id, orgId });
+                    this.saveStack();
+                },
+                exitImpersonation() {
+                    console.log('DEBUG: Exiting impersonation');
+                    if (this.roleStack.length > 1) {
+                        this.roleStack.pop();
+                        this.saveStack();
+                    }
+                },
+                canImpersonate(targetType, targetOrgId = null) {
+                    const current = this.getCurrentRole();
+                    console.log(`DEBUG: Checking impersonation permission for ${targetType}, orgId: ${targetOrgId}`);
+                    if (!current) return false;
+                    if (current.type === 'root' && targetType === 'org') return true;
+                    if (current.type === 'org' && targetType === 'person' && current.id === targetOrgId) return true;
+                    return false;
+                }
+            };
+
+            // Router Module
+            const Router = {
+                routes: {},
+                add(path, handler) {
+                    console.log(`DEBUG: Adding route: ${path}`);
+                    this.routes[path] = handler;
+                },
+                parseHash() {
+                    let hash = location.hash.slice(1) || '/login';
+                    if (hash.startsWith('/')) hash = hash.slice(1);
+                    console.log('DEBUG: Parsed hash:', hash);
+                    return hash.split('/');
+                },
+                navigate(path) {
+                    console.log('DEBUG: Navigating to:', path);
+                    location.hash = `#/${path}`;
+                },
+                async handle() {
+                    console.log('DEBUG: Handling route');
+                    try {
+                        const parts = this.parseHash();
+                        const base = parts[0];
+                        if (base === 'login') return await renderLogin();
+                        if (base === 'root') return await renderRootDashboard();
+                        if (base === 'org' && parts[1]) {
+                            if (parts[2] === 'user' && parts[3]) {
+                                return await renderPersonView(parseInt(parts[1]), parseInt(parts[3]));
+                            } else if (parts[2] === 'dashboard') {
+                                return await renderOrgDashboard(parseInt(parts[1]));
+                            } else if (parts[2] === 'edit') {
+                                return await renderOrgEditor(parseInt(parts[1]));
+                            } else if (parts[2] === 'create-person') {
+                                return await renderPersonEditor(null, parseInt(parts[1]));
+                            } else if (parts[2] === 'edit-person' && parts[3]) {
+                                return await renderPersonEditor(parseInt(parts[3]), parseInt(parts[1]));
+                            } else {
+                                return await renderOrgPreview(parseInt(parts[1]));
+                            }
+                        } else if (base === 'user' && parts[1]) {
+                            return await renderPersonView(null, parseInt(parts[1]));
+                        }
+                        await renderNotFound();
+                    } catch (error) {
+                        console.error('DEBUG: Route handling error:', error);
+                        app.innerHTML = `${renderHeader()}<div class="error-message">Error rendering page: ${error.message}</div>`;
+                    }
+                }
+            };
+
+            // UI Render Functions
+            function renderHeader() {
+                console.log('DEBUG: Rendering header');
+                const current = Auth.getCurrentRole();
+                let breadcrumb = '';
+                if (Auth.roleStack.length > 1) {
+                    breadcrumb = `<div class="breadcrumb">Impersonating as ${current.type} | <button data-action="exit-impersonation">Exit Impersonation</button></div>`;
+                }
+                return `
+                    <header>
+                        <h1>SPA Demo</h1>
+                        <nav>
+                            ${current ? `<a href="#/root">Root</a> <button data-action="logout">Logout</button>` : ''}
+                            <button class="theme-toggle" data-action="toggle-theme">Toggle Theme</button>
+                        </nav>
+                    </header>
+                    <div class="warning">This is a demo; credentials are stored in IndexedDB in plain text.</div>
+                    ${breadcrumb}
+                `;
+            }
+
+            async function renderLogin() {
+                console.log('DEBUG: Rendering login view');
+                try {
+                    app.innerHTML = `${renderHeader()}
+                        <h2>Login</h2>
+                        <form id="loginForm">
+                            <label>Username: <input id="username" required></label>
+                            <label>Password: <input id="password" type="password" required></label>
+                            <button type="submit" data-action="login">Login</button>
+                        </form>
+                        <h3>Create New Independent Person</h3>
+                        <button data-action="create-person-no-org">Create</button>
+                    `;
+                } catch (error) {
+                    console.error('DEBUG: Error rendering login:', error);
+                    app.innerHTML = `<div class="error-message">Error rendering login page: ${error.message}</div>`;
+                }
+            }
+
+            async function renderRootDashboard() {
+                console.log('DEBUG: Rendering root dashboard');
+                try {
+                    if (!Auth.getCurrentRole() || Auth.getCurrentRole().type !== 'root') {
+                        console.log('DEBUG: Unauthorized access to root dashboard, redirecting to login');
+                        return Router.navigate('login');
+                    }
+                    app.innerHTML = `${renderHeader()}<h2>Root Dashboard - Organizations</h2><button data-action="create-org">Create Organization</button><div id="list"></div>`;
+                    const orgs = await DB.getAll('organizations');
+                    let table = '<table><tr><th>ID</th><th>Name</th><th>Certification</th><th>Actions</th></tr>';
+                    orgs.forEach(org => {
+                        table += `<tr><td>${org.id}</td><td>${org.name}</td><td>${org.certificationLevel}</td><td>
+                            <button data-action="edit-org" data-org-id="${org.id}">Edit</button>
+                            <button data-action="preview-org" data-org-id="${org.id}">Preview</button>
+                            <button data-action="impersonate-org" data-org-id="${org.id}">Impersonate</button>
+                        </td></tr>`;
+                    });
+                    table += '</table>';
+                    document.getElementById('list').innerHTML = table;
+                } catch (error) {
+                    console.error('DEBUG: Error rendering root dashboard:', error);
+                    app.innerHTML = `${renderHeader()}<div class="error-message">Error rendering root dashboard: ${error.message}</div>`;
+                }
+            }
+
+            async function renderOrgDashboard(orgId) {
+                console.log('DEBUG: Rendering org dashboard for orgId:', orgId);
+                try {
+                    const current = Auth.getCurrentRole();
+                    if (!current || current.type !== 'org' || current.id !== orgId) {
+                        console.log('DEBUG: Unauthorized access to org dashboard, redirecting to login');
+                        return Router.navigate('login');
+                    }
+                    app.innerHTML = `${renderHeader()}<h2>Organization Dashboard - People</h2><button data-action="create-person" data-org-id="${orgId}">Create Person</button><div id="peopleList"></div><h2>Donations</h2><div id="donationsList"></div>`;
+                    const people = await DB.getAll('people', 'orgId', orgId);
+                    let peopleTable = '<table><tr><th>ID</th><th>Name</th><th>Title</th><th>Actions</th></tr>';
+                    people.forEach(person => {
+                        peopleTable += `<tr><td>${person.id}</td><td>${person.name}</td><td>${person.title}</td><td>
+                            <button data-action="edit-person" data-org-id="${orgId}" data-person-id="${person.id}">Edit</button>
+                            <button data-action="preview-person" data-org-id="${orgId}" data-person-id="${person.id}">Preview</button>
+                            <button data-action="impersonate-person" data-org-id="${orgId}" data-person-id="${person.id}">Impersonate</button>
+                        </td></tr>`;
+                    });
+                    peopleTable += '</table>';
+                    document.getElementById('peopleList').innerHTML = peopleTable;
+
+                    const donations = await DB.getAll('donations', 'orgId', orgId);
+                    let donationsTable = '<table><tr><th>Person</th><th>Amount</th><th>Payment Type</th><th><a href="nyHeatMap.png">Location</a></th><th>Time</th></tr>';
+                    for (const donation of donations) {
+                        const _key = `org_${orgId}_person_${donation.personId}`;
+                        const person = await DB.get('people', _key);
+                        const name = person ? person.name : 'Unknown';
+                        donationsTable += `<tr><td>${name}</td><td>$${donation.amount.toFixed(2)}</td><td>${donation.paymentType}</td><td>${donation.location}</td><td>${new Date(donation.createdAt).toLocaleString()}</td></tr>`;
+                    }
+                    donationsTable += '</table>';
+                    document.getElementById('donationsList').innerHTML = donationsTable;
+                } catch (error) {
+                    console.error('DEBUG: Error rendering org dashboard:', error);
+                    app.innerHTML = `${renderHeader()}<div class="error-message">Error rendering organization dashboard: ${error.message}</div>`;
+                }
+            }
+
+            async function renderOrgEditor(orgId) {
+                console.log('DEBUG: Rendering org editor for orgId:', orgId);
+                try {
+                    let org = orgId ? await DB.get('organizations', orgId) : { name: '', description: '', socialLinks: {twitter: '', linkedin: ''}, certificationLevel: 0, logo: '', username: '', password: '' };
+                    if (!org && orgId) return renderNotFound('Organization');
+                    app.innerHTML = `${renderHeader()}<h2>${orgId ? 'Edit' : 'Create'} Organization</h2><form id="orgForm" data-org-id="${orgId || ''}">
+                        <label>Name: <input id="name" value="${org.name}" required></label>
+                        <label>Description: <textarea id="description">${org.description}</textarea></label>
+                        <label>Twitter: <input id="twitter" value="${org.socialLinks.twitter}"></label>
+                        <label>LinkedIn: <input id="linkedin" value="${org.socialLinks.linkedin}"></label>
+                        <label>Certification Level: <select id="certificationLevel"><option value="0" ${org.certificationLevel === 0 ? 'selected' : ''}>0</option><option value="1">1</option></select></label>
+                        <label>Logo: <input id="logo" type="file" accept="image/*"></label>
+                        ${org.logo ? '<img src="' + org.logo + '" width="100">' : ''}
+                        <label>Username: <input id="username" value="${org.username}" required><span id="usernameStatus"></span></label>
+                        <label>Password: <input id="password" type="password" value="${org.password}" required></label>
+                        <button type="submit" data-action="save-org">Save</button>
+                    </form>`;
+                    const usernameInput = document.getElementById('username');
+                    const status = document.getElementById('usernameStatus');
+                    let debounceTimer;
+                    if (usernameInput) {
+                        usernameInput.oninput = () => {
+                            clearTimeout(debounceTimer);
+                            debounceTimer = setTimeout(async () => {
+                                console.log('DEBUG: Checking username availability:', usernameInput.value);
+                                if (usernameInput.value === org.username) {
+                                    status.innerHTML = '<span class="success">✔</span>';
+                                    return;
+                                }
+                                const exists = await DB.get('usernames', usernameInput.value);
+                                status.innerHTML = exists ? '<span class="error">Username taken</span>' : '<span class="success">✔ Available</span>';
+                            }, 300);
+                        };
+                    }
+                } catch (error) {
+                    console.error('DEBUG: Error rendering org editor:', error);
+                    app.innerHTML = `${renderHeader()}<div class="error-message">Error rendering organization editor: ${error.message}</div>`;
+                }
+            }
+
+            async function renderOrgPreview(orgId) {
+                console.log('DEBUG: Rendering org preview for orgId:', orgId);
+                try {
+                    const org = await DB.get('organizations', orgId);
+                    if (!org) return renderNotFound('Organization');
+                    const qrCanvasId = 'qr-org-' + orgId;
+                    app.innerHTML = `${renderHeader()}<div class="preview"><h2>${org.name}</h2><p>${org.description}</p>
+                        <p>Certification: ${org.certificationLevel}</p>
+                        ${org.logo ? '<img src="' + org.logo + '">' : ''}
+                        <p>Social: Twitter ${org.socialLinks.twitter}, LinkedIn ${org.socialLinks.linkedin}</p>
+                        <div class="qr-code" id="${qrCanvasId}"></div>
+                    </div>`;
+                    setTimeout(() => {
+                        console.log('DEBUG: Generating QR code for org:', orgId);
+                        try {
+                            new QRCode(document.getElementById(qrCanvasId), {
+                                text: `${location.origin}${location.pathname}#/org/${orgId}`,
+                                width: 100,
+                                height: 100,
+                                colorDark: '#000000',
+                                colorLight: '#ffffff'
+                            });
+                        } catch (error) {
+                            console.error('DEBUG: Error generating QR code for org:', error);
+                        }
+                    }, 0);
+                } catch (error) {
+                    console.error('DEBUG: Error rendering org preview:', error);
+                    app.innerHTML = `${renderHeader()}<div class="error-message">Error rendering organization preview: ${error.message}</div>`;
+                }
+            }
+
+            async function renderPersonEditor(personId, orgId) {
+                console.log('DEBUG: Rendering person editor for personId:', personId, 'orgId:', orgId);
+                try {
+                    let person;
+                    let _key;
+                    if (personId) {
+                        _key = orgId ? `org_${orgId}_person_${personId}` : `person_${personId}`;
+                        person = await DB.get('people', _key);
+                        if (!person) return renderNotFound('Person');
+                    } else {
+                        person = { name: '', title: '', description: '', socialLinks: {twitter: '', linkedin: ''}, photo: '', username: '', password: '' };
+                    }
+                    app.innerHTML = `${renderHeader()}<h2>${personId ? 'Edit' : 'Create'} Person${orgId ? ' in Org ' + orgId : ''}</h2><form id="personForm" data-org-id="${orgId || ''}" data-person-id="${personId || ''}">
+                        <label>Name: <input id="name" value="${person.name}" required></label>
+                        <label>Title: <input id="title" value="${person.title}" required></label>
+                        <label>Description: <textarea id="description">${person.description}</textarea></label>
+                        <label>Twitter: <input id="twitter" value="${org.socialLinks.twitter}"></label>
+                        <label>LinkedIn: <input id="linkedin" value="${org.socialLinks.linkedin}"></label>
+                        <label>Photo: <input id="photo" type="file" accept="image/*"></label>
+                        ${person.photo ? '<img src="' + person.photo + '" width="100">' : ''}
+                        <label>Username: <input id="username" value="${person.username}" required><span id="usernameStatus"></span></label>
+                        <label>Password: <input id="password" type="password" value="${person.password}" required></label>
+                        <button type="submit" data-action="save-person">Save</button>
+                    </form>`;
+                    const usernameInput = document.getElementById('username');
+                    const status = document.getElementById('usernameStatus');
+                    let debounceTimer;
+                    if (usernameInput) {
+                        usernameInput.oninput = () => {
+                            clearTimeout(debounceTimer);
+                            debounceTimer = setTimeout(async () => {
+                                console.log('DEBUG: Checking username availability:', usernameInput.value);
+                                if (usernameInput.value === person.username) {
+                                    status.innerHTML = '<span class="success">✔</span>';
+                                    return;
+                                }
+                                const exists = await DB.get('usernames', usernameInput.value);
+                                status.innerHTML = exists ? '<span class="error">Username taken</span>' : '<span class="success">✔ Available</span>';
+                            }, 300);
+                        };
+                    }
+                } catch (error) {
+                    console.error('DEBUG: Error rendering person editor:', error);
+                    app.innerHTML = `${renderHeader()}<div class="error-message">Error rendering person editor: ${error.message}</div>`;
+                }
+            }
+
+            async function renderPersonView(orgId, personId) {
+                console.log('DEBUG: Rendering person view for orgId:', orgId, 'personId:', personId);
+                try {
+                    const _key = orgId ? `org_${orgId}_person_${personId}` : `person_${personId}`;
+                    const person = await DB.get('people', _key);
+                    if (!person) return renderNotFound('Person');
+                    const org = person.orgId ? await DB.get('organizations', person.orgId) : null;
+                    const orgName = org ? org.name : 'Independent';
+                    const qrCanvasId = 'qr-person-' + personId;
+                    app.innerHTML = `${renderHeader()}<div class="preview"><h2>${person.name} - ${person.title}</h2><p>${person.description}</p>
+                        <p>Organization: ${orgName}</p>
+                        ${person.photo ? '<img src="' + person.photo + '">' : ''}
+                        <p>Social: Twitter ${person.socialLinks.twitter}, LinkedIn ${person.socialLinks.linkedin}</p>
+                        <div class="qr-code" id="${qrCanvasId}"></div>
+                        <button data-action="print-id" data-person='${JSON.stringify(person)}' data-org-name="${orgName}">Print ID</button>
+                    </div>
+                    <div class="donate-section">
+                        <h3>Donate</h3>
+                        <form id="donateForm" data-org-id="${orgId || ''}" data-person-id="${personId}">
+                            <div class="quick-buttons">
+                                <button type="button" data-action="set-amount" data-amount="1">$1</button>
+                                <button type="button" data-action="set-amount" data-amount="5">$5</button>
+                                <button type="button" data-action="set-amount" data-amount="20">$20</button>
+                            </div>
+                            <label>Amount: <input id="amount" type="number" step="0.01" min="0.01" required></label>
+                            <label>Payment Type: <select id="paymentType" required>
+                                <option value="Card">Card</option>
+                                <option value="Cash">Cash</option>
+                                <option value="Other">Other</option>
+                            </select></label>
+                            <label>Location (optional): <input id="location" type="text"></label>
+                            <button type="submit" data-action="donate">Donate</button>
+                        </form>
+                    </div>`;
+                    setTimeout(() => {
+                        console.log('DEBUG: Generating QR code for person:', personId);
+                        try {
+                            new QRCode(document.getElementById(qrCanvasId), {
+                                text: person.orgId ? `${location.origin}${location.pathname}#/org/${person.orgId}/user/${person.id}` : `${location.origin}${location.pathname}#/user/${person.id}`,
+                                width: 100,
+                                height: 100,
+                                colorDark: '#000000',
+                                colorLight: '#ffffff'
+                            });
+                        } catch (error) {
+                            console.error('DEBUG: Error generating QR code for person:', error);
+                        }
+                    }, 0);
+                } catch (error) {
+                    console.error('DEBUG: Error rendering person view:', error);
+                    app.innerHTML = `${renderHeader()}<div class="error-message">Error rendering person view: ${error.message}</div>`;
+                }
+            }
+
+            function printIdCard(person, orgName) {
+                console.log('DEBUG: Printing ID card for person:', person.name);
+                try {
+                    const win = window.open('', '_blank');
+                    const qrCanvasId = 'qr-id-card';
+                    const link = person.orgId ? `${location.origin}${location.pathname}#/org/${person.orgId}/user/${person.id}` : `${location.origin}${location.pathname}#/user/${person.id}`;
+                    win.document.write(`
+                        <html><head><title>ID Card</title><style>
+                            body { margin: 0; padding: 0; }
+                            .id-card { width: 105mm; height: 148mm; border: 1px solid black; padding: 10mm; background: white; text-align: center; font-family: Arial; color: black; }
+                            .id-card img { max-width: 50mm; height: auto; }
+                            .id-card h2 { font-size: 14pt; margin: 5mm 0; }
+                            .id-card p { font-size: 10pt; margin: 3mm 0; }
+                            .id-card .qr-code { width: 40mm; height: 40mm; margin: 10mm auto; border: 4px solid white; background: white; }
+                            @media print { .no-print { display: none; } }
+                        </style></head><body>
+                            <div class="id-card">
+                                <h2>${person.name}</h2>
+                                <p>${orgName}</p>
+                                <p>${person.title}</p>
+                                ${person.photo ? '<img src="' + person.photo + '">' : ''}
+                                <div class="qr-code" id="${qrCanvasId}"></div>
+                            </div>
+                            <button class="no-print" onclick="window.print()">Print</button>
+                        </body></html>
+                    `);
+                    win.document.close();
+                    win.onload = () => {
+                        console.log('DEBUG: Generating QR code for ID card');
+                        try {
+                            new QRCode(win.document.getElementById(qrCanvasId), {
+                                text: link,
+                                width: 40 * 3.78,
+                                height: 40 * 3.78,
+                                colorDark: '#000000',
+                                colorLight: '#ffffff'
+                            });
+                        } catch (error) {
+                            console.error('DEBUG: Error generating QR code for ID card:', error);
+                        }
+                    };
+                } catch (error) {
+                    console.error('DEBUG: Error printing ID card:', error);
+                }
+            }
+
+            async function renderNotFound(type = '') {
+                console.log('DEBUG: Rendering not found for:', type);
+                try {
+                    app.innerHTML = `${renderHeader()}<h2>${type} Not Found</h2>`;
+                } catch (error) {
+                    console.error('DEBUG: Error rendering not found:', error);
+                    app.innerHTML = `<div class="error-message">Error rendering not found page: ${error.message}</div>`;
+                }
+            }
+
+            // Event Delegation
+            function handleClick(e) {
+                const action = e.target.getAttribute('data-action');
+                console.log('DEBUG: Button clicked with action:', action);
+                if (!action) return;
+
+                if (action === 'login') {
+                    e.preventDefault();
+                    const username = document.getElementById('username')?.value;
+                    const password = document.getElementById('password')?.value;
+                    if (!username || !password) {
+                        console.error('DEBUG: Missing username or password');
+                        alert('Please enter username and password');
+                        return;
+                    }
+                    Auth.login(username, password).then(success => {
+                        if (success) {
+                            const current = Auth.getCurrentRole();
+                            if (current.type === 'root') Router.navigate('root');
+                            else if (current.type === 'org') Router.navigate(`org/${current.id}/dashboard`);
+                            else Router.navigate(`user/${current.id}`);
+                        } else {
+                            alert('Invalid credentials');
+                        }
+                    }).catch(error => {
+                        console.error('DEBUG: Login error in handleClick:', error);
+                        alert('Login error: ' + error.message);
+                    });
+                } else if (action === 'create-person-no-org') {
+                    renderPersonEditor(null, null);
+                } else if (action === 'create-org') {
+                    renderOrgEditor(null);
+                } else if (action === 'edit-org') {
+                    const orgId = parseInt(e.target.getAttribute('data-org-id'));
+                    Router.navigate(`org/${orgId}/edit`);
+                } else if (action === 'preview-org') {
+                    const orgId = parseInt(e.target.getAttribute('data-org-id'));
+                    renderOrgPreview(orgId);
+                } else if (action === 'impersonate-org') {
+                    const orgId = parseInt(e.target.getAttribute('data-org-id'));
+                    Auth.impersonate('org', orgId);
+                    Router.handle();
+                } else if (action === 'create-person') {
+                    const orgId = parseInt(e.target.getAttribute('data-org-id'));
+                    Router.navigate(`org/${orgId}/create-person`);
+                } else if (action === 'edit-person') {
+                    const orgId = parseInt(e.target.getAttribute('data-org-id'));
+                    const personId = parseInt(e.target.getAttribute('data-person-id'));
+                    Router.navigate(`org/${orgId}/edit-person/${personId}`);
+                } else if (action === 'preview-person') {
+                    const orgId = parseInt(e.target.getAttribute('data-org-id'));
+                    const personId = parseInt(e.target.getAttribute('data-person-id'));
+                    renderPersonView(orgId, personId);
+                } else if (action === 'impersonate-person') {
+                    const orgId = parseInt(e.target.getAttribute('data-org-id'));
+                    const personId = parseInt(e.target.getAttribute('data-person-id'));
+                    Auth.impersonate('person', personId, orgId);
+                    Router.handle();
+                } else if (action === 'save-org') {
+                    e.preventDefault();
+                    const form = document.getElementById('orgForm');
+                    const orgId = form ? parseInt(form.getAttribute('data-org-id')) || null : null;
+console.log(DB);
+                    DB.get('organizations', orgId).then(async (existingOrg) => {
+                        try {
+                            const newUsername = document.getElementById('username')?.value;
+                            if (!newUsername) {
+                                console.error('DEBUG: Missing username in org form');
+                                alert('Username is required');
+                                return;
+                            }
+                            if (newUsername !== existingOrg?.username && await DB.get('usernames', newUsername)) {
+                                alert('Username taken');
+                                return;
+                            }
+                            const file = document.getElementById('logo')?.files[0];
+                            let logo = existingOrg?.logo;
+                            if (file) {
+                                logo = await new Promise(resolve => {
+                                    const reader = new FileReader();
+                                    reader.onload = () => resolve(reader.result);
+                                    reader.readAsDataURL(file);
+                                });
+                            }
+                            const data = {
+                                id: orgId || await DB.getNextId('orgIdCounter'),
+                                name: document.getElementById('name')?.value || '',
+                                description: document.getElementById('description')?.value || '',
+                                socialLinks: { 
+                                    twitter: document.getElementById('twitter')?.value || '', 
+                                    linkedin: document.getElementById('linkedin')?.value || '' 
+                                },
+                                certificationLevel: parseInt(document.getElementById('certificationLevel')?.value) || 0,
+                                logo,
+                                username: newUsername,
+                                password: document.getElementById('password')?.value || ''
+                            };
+                            if (!data.name || !data.password) {
+                                console.error('DEBUG: Missing required fields in org form:', data);
+                                alert('Name and password are required');
+                                return;
+                            }
+                            await DB.put('organizations', data);
+                            if (existingOrg?.username && existingOrg.username !== newUsername) {
+                                await DB.delete('usernames', existingOrg.username);
+                            }
+                            await DB.put('usernames', { username: newUsername, type: 'org', ref: data.id });
+                            if (!orgId) await DB.put('meta', { key: `peopleCounter_${data.id}`, value: 1000 });
+                            Router.navigate('root');
+                        } catch (error) {
+                            console.error('DEBUG: Error saving org:', error);
+                            alert('Error saving organization: ' + error.message);
+                        }
+                    }).catch(error => {
+                        console.error('DEBUG: Error fetching existing org:', error);
+                        alert('Error fetching organization: ' + error.message);
+                    });
+                } else if (action === 'save-person') {
+                    e.preventDefault();
+                    const form = document.getElementById('personForm');
+                    const orgId = form ? parseInt(form.getAttribute('data-org-id')) || null : null;
+                    const personId = form ? parseInt(form.getAttribute('data-person-id')) || null : null;
+                    const _key = personId ? (orgId ? `org_${orgId}_person_${personId}` : `person_${personId}`) : null;
+                    DB.get('people', _key).then(async (person) => {
+                        try {
+                            const newUsername = document.getElementById('username')?.value;
+                            if (!newUsername) {
+                                console.error('DEBUG: Missing username in person form');
+                                alert('Username is required');
+                                return;
+                            }
+                            if (person && newUsername !== person.username && await DB.get('usernames', newUsername)) {
+                                alert('Username taken');
+                                return;
+                            }
+                            const file = document.getElementById('photo')?.files[0];
+                            let photo = person?.photo;
+                            if (file) {
+                                photo = await new Promise(resolve => {
+                                    const reader = new FileReader();
+                                    reader.onload = () => resolve(reader.result);
+                                    reader.readAsDataURL(file);
+                                });
+                            }
+                            const id = personId || (orgId ? await DB.getNextId(`peopleCounter_${orgId}`) : await DB.getNextId('globalNoOrgPersonCounter'));
+                            const newKey = orgId ? `org_${orgId}_person_${id}` : `person_${id}`;
+                            const data = {
+                                _key: newKey,
+                                id,
+                                orgId,
+                                name: document.getElementById('name')?.value || '',
+                                title: document.getElementById('title')?.value || '',
+                                description: document.getElementById('description')?.value || '',
+                                socialLinks: { 
+                                    twitter: document.getElementById('twitter')?.value || '', 
+                                    linkedin: document.getElementById('linkedin')?.value || '' 
+                                },
+                                photo,
+                                username: newUsername,
+                                password: document.getElementById('password')?.value || ''
+                            };
+                            if (!data.name || !data.title || !data.password) {
+                                console.error('DEBUG: Missing required fields in person form:', data);
+                                alert('Name, title, and password are required');
+                                return;
+                            }
+                            await DB.put('people', data);
+                            if (person?.username && person.username !== newUsername) {
+                                await DB.delete('usernames', person.username);
+                            }
+                            await DB.put('usernames', { username: newUsername, type: 'person', ref: { orgId, id } });
+                            if (orgId) Router.navigate(`org/${orgId}/dashboard`);
+                            else Router.navigate('login');
+                        } catch (error) {
+                            console.error('DEBUG: Error saving person:', error);
+                            alert('Error saving person: ' + error.message);
+                        }
+                    }).catch(error => {
+                        console.error('DEBUG: Error fetching existing person:', error);
+                        alert('Error fetching person: ' + error.message);
+                    });
+                } else if (action === 'print-id') {
+                    const person = JSON.parse(e.target.getAttribute('data-person') || '{}');
+                    const orgName = e.target.getAttribute('data-org-name');
+                    printIdCard(person, orgName);
+                } else if (action === 'set-amount') {
+                    const amount = e.target.getAttribute('data-amount');
+                    document.getElementById('amount').value = amount;
+                } else if (action === 'donate') {
+                    e.preventDefault();
+                    const form = document.getElementById('donateForm');
+                    const personId = form ? parseInt(form.getAttribute('data-person-id')) : null;
+                    const orgId = form ? parseInt(form.getAttribute('data-org-id')) || null : null;
+                    const amount = parseFloat(document.getElementById('amount')?.value);
+                    const paymentType = document.getElementById('paymentType')?.value;
+                    const location = document.getElementById('location')?.value || 'withheld';
+                    if (isNaN(amount) || amount <= 0) {
+                        console.error('DEBUG: Invalid donation amount:', amount);
+                        alert('Invalid amount');
+                        return;
+                    }
+                    if (!['Card', 'Cash', 'Other'].includes(paymentType)) {
+                        console.error('DEBUG: Invalid payment type:', paymentType);
+                        alert('Invalid payment type');
+                        return;
+                    }
+                    DB.put('donations', {
+                        personId,
+                        orgId,
+                        amount,
+                        paymentType,
+                        location,
+                        createdAt: new Date().toISOString()
+                    }).then(() => {
+                        alert('Donation recorded!');
+                        renderPersonView(orgId, personId);
+                    }).catch(error => {
+                        console.error('DEBUG: Error saving donation:', error);
+                        alert('Error saving donation: ' + error.message);
+                    });
+                } else if (action === 'logout') {
+                    Auth.logout();
+                } else if (action === 'exit-impersonation') {
+                    Auth.exitImpersonation();
+                    Router.handle();
+                } else if (action === 'toggle-theme') {
+                    Theme.toggle();
+                }
+            }
+
+            // Init
+            async function init() {
+                console.log('DEBUG: Initializing app');
+                try {
+                    Theme.init();
+                    await DB.open();
+                    await DB.seedIfEmpty();
+                    window.onhashchange = () => {
+                        console.log('DEBUG: Hash change detected');
+                        Router.handle();
+                    };
+                    app.addEventListener('click', handleClick);
+                    await Router.handle();
+                    // Expose debug functions
+                    window.AppDebug = {
+                        navigate: Router.navigate.bind(Router),
+                        login: Auth.login.bind(Auth),
+                        logout: Auth.logout.bind(Auth),
+                        impersonate: Auth.impersonate.bind(Auth),
+                        exitImpersonation: Auth.exitImpersonation.bind(Auth),
+                        getCurrentRole: Auth.getCurrentRole.bind(Auth),
+                        get: DB.get.bind(DB),
+                        getAll: DB.getAll.bind(DB),
+                        put: DB.put.bind(DB),
+                        delete: DB.delete.bind(DB),
+                        count: DB.count.bind(DB),
+                        getNextId: DB.getNextId.bind(DB),
+                        renderLogin,
+                        renderRootDashboard,
+                        renderOrgDashboard,
+                        renderOrgEditor,
+                        renderOrgPreview,
+                        renderPersonEditor,
+                        renderPersonView,
+                        printIdCard,
+                        toggleTheme: Theme.toggle.bind(Theme)
+                    };
+                    console.log('DEBUG: AppDebug exposed to window for console debugging');
+                } catch (error) {
+                    console.error('DEBUG: Initialization error:', error);
+                    app.innerHTML = `<div class="error-message">Failed to initialize app: ${error.message}</div>`;
+                }
+            }
+
+            const app = document.getElementById('app');
+            init();
+        })();
+    </script>
+</body>
+</html>
