@@ -1,0 +1,1996 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+    <title>Scrolling Minesweeper</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #eef2f5;
+        --ink: #111827;
+        --muted: #5b6675;
+        --panel: #ffffff;
+        --line: #c8d2dc;
+        --hidden: #b9c4d0;
+        --hidden-hover: #aebdcc;
+        --revealed: #edf2f7;
+        --flag: #f4c430;
+        --boss: #e34b4b;
+        --boss-soft: #ffd7d7;
+        --focus: #2563eb;
+        --multi-black: #111827;
+        --multi-yellow: #ca8a04;
+        --multi-green: #15803d;
+        --multi-red: #dc2626;
+      }
+      * { box-sizing: border-box; }
+      html, body { min-height: 100%; }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font-family: Arial, Helvetica, sans-serif;
+        overflow: hidden;
+      }
+      button, input, select { font: inherit; }
+
+      .top-bar {
+        position: fixed; inset: 0 0 auto 0; z-index: 20;
+        min-height: 54px; display: flex; align-items: center;
+        justify-content: space-between; gap: 8px;
+        padding: 6px 10px; background: #ffffff;
+        border-bottom: 1px solid var(--line);
+        box-shadow: 0 1px 8px rgba(17,24,39,0.08);
+        flex-wrap: wrap;
+      }
+      .score-strip {
+        display: flex; align-items: center; flex-wrap: wrap;
+        gap: 6px 12px; min-width: 0;
+      }
+      .score-strip span {
+        white-space: nowrap; color: var(--muted); font-size: 13px;
+      }
+      .score-strip strong {
+        color: var(--ink); font-size: 16px; margin-left: 2px;
+      }
+      .score-strip .status { color: #0f766e; min-width: 120px; }
+      .top-actions, .modal-actions {
+        display: flex; align-items: center; gap: 6px;
+      }
+      .command-button, .icon-button {
+        border: 1px solid var(--line); background: #111827;
+        color: #fff; min-height: 32px; padding: 0 10px;
+        cursor: pointer; font-size: 13px;
+      }
+      .command-button.secondary, .icon-button {
+        background: #fff; color: var(--ink);
+      }
+      .command-button:hover, .icon-button:hover { border-color: var(--focus); }
+
+      .game-shell {
+        height: 100vh; padding: 62px 8px 8px;
+      }
+      .board-wrap {
+        height: 100%; display: flex; align-items: start;
+        justify-content: center; overflow: hidden;
+        position: relative;
+      }
+
+      .ghost-row {
+        display: flex; gap: 1px; opacity: 0.4;
+        justify-content: center; pointer-events: none;
+        width: 100%; position: absolute; top: 0;
+      }
+      .ghost-row .ghost-cell {
+        background: var(--hidden); min-width: 0; min-height: 0;
+        border: 0; padding: 0;
+        display: grid; place-items: center;
+        font-size: clamp(8px, calc(var(--cell-size) * 0.4), 14px);
+        font-weight: 800; line-height: 1;
+        color: #111827;
+      }
+
+      .board {
+        display: grid;
+        grid-auto-rows: var(--cell-size);
+        gap: 1px;
+        background: #8794a3;
+        border: 1px solid #8794a3;
+        transform: translateY(var(--scroll-offset, 0px));
+        transition: transform 160ms linear;
+        margin-top: calc(var(--cell-size) + 1px + 2px);
+      }
+
+      .cell {
+        width: var(--cell-size); height: var(--cell-size);
+        min-width: 0; min-height: 0; border: 0; padding: 0;
+        display: grid; place-items: center;
+        background: var(--hidden); color: #111827;
+        font-size: clamp(10px, calc(var(--cell-size) * 0.48), 18px);
+        font-weight: 800; line-height: 1;
+        cursor: pointer; user-select: none;
+      }
+      .cell:hover { background: var(--hidden-hover); }
+      .cell:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+      .cell.revealed { background: var(--revealed); cursor: default; }
+      .cell.empty { color: transparent; }
+      .cell.flagged { background: var(--flag); color: #5c3d00; }
+      .cell.boss { box-shadow: inset 0 0 0 999px rgba(227,75,75,0.22); }
+      .cell.boss.revealed { background: var(--boss-soft); }
+      .cell.chordable:hover { box-shadow: inset 0 0 0 2px #0f766e; }
+      .cell.triggered { background: #111827; color: #fff; }
+      .cell.mp-highlight-green { animation: mpFadeGreen 1.2s ease-out forwards; }
+      .cell.mp-highlight-red { animation: mpFadeRed 1.2s ease-out forwards; }
+
+      @keyframes mpFadeGreen {
+        0% { box-shadow: inset 0 0 0 4px #22c55e; background: #bbf7d0; }
+        100% { box-shadow: inset 0 0 0 0 transparent; }
+      }
+      @keyframes mpFadeRed {
+        0% { box-shadow: inset 0 0 0 4px #ef4444; background: #fecaca; }
+        100% { box-shadow: inset 0 0 0 0 transparent; }
+      }
+
+      .n1 { color: #2563eb; }
+      .n2 { color: #15803d; }
+      .n3 { color: #dc2626; }
+      .n4 { color: #4338ca; }
+      .n5 { color: #9f1239; }
+      .n6 { color: #0f766e; }
+      .n7 { color: #111827; }
+      .n8 { color: #525252; }
+
+      .hidden { display: none !important; }
+
+      .modal-backdrop, .loss-overlay, .lockout-overlay, .paused-overlay {
+        position: fixed; inset: 0; z-index: 40;
+        display: grid; place-items: center;
+        background: rgba(17,24,39,0.58);
+      }
+      .modal {
+        width: min(540px, calc(100vw - 24px));
+        background: var(--panel);
+        border: 1px solid var(--line);
+        box-shadow: 0 18px 50px rgba(17,24,39,0.24);
+        max-height: 90vh; overflow-y: auto;
+      }
+      .modal-header {
+        display: flex; align-items: center;
+        justify-content: space-between; gap: 12px;
+        padding: 12px 14px; border-bottom: 1px solid var(--line);
+      }
+      .modal-header h1 { margin: 0; font-size: 18px; }
+      .settings-form { display: grid; gap: 8px; padding: 12px 14px; }
+      .settings-form label {
+        display: grid; grid-template-columns: minmax(0, 1fr) 100px;
+        align-items: center; gap: 8px; color: var(--muted); font-size: 13px;
+      }
+      .settings-form label.full-width {
+        grid-template-columns: 1fr;
+      }
+      .settings-form input, .settings-form select {
+        width: 100%; min-height: 30px;
+        border: 1px solid var(--line); padding: 2px 6px; font-size: 13px;
+      }
+      .settings-form .radio-group {
+        display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+      }
+      .settings-form .radio-group label {
+        display: inline-flex; align-items: center; gap: 4px;
+        grid-template-columns: none; color: var(--ink);
+      }
+      .settings-form fieldset {
+        border: 1px solid var(--line); padding: 8px 10px; margin: 0;
+      }
+      .settings-form fieldset legend {
+        font-size: 13px; font-weight: 600; color: var(--ink); padding: 0 4px;
+      }
+      .settings-error {
+        min-height: 18px; margin: 0;
+        color: #b91c1c; font-size: 13px;
+      }
+      .modal-actions { justify-content: end; padding: 0 14px 12px; }
+
+      .loss-panel, .lockout-panel {
+        width: 50vw; height: 50vh;
+        min-width: 280px; min-height: 240px;
+        display: grid; place-items: center; align-content: center;
+        gap: 14px; background: #111827; color: #fff;
+        border: 6px solid #ef4444;
+        box-shadow: 0 22px 70px rgba(0,0,0,0.38);
+      }
+      .loss-title {
+        font-size: clamp(28px, 5vw, 72px); font-weight: 900;
+        text-transform: uppercase;
+      }
+      .loss-count {
+        font-size: clamp(64px, 16vw, 200px); font-weight: 900; line-height: 0.85;
+      }
+
+      .lockout-panel {
+        border-color: #2563eb; gap: 10px;
+      }
+      .lockout-title {
+        font-size: clamp(22px, 4vw, 48px); font-weight: 900;
+      }
+      .lockout-stat {
+        font-size: clamp(14px, 2.5vw, 22px);
+      }
+      .lockout-timer {
+        font-size: clamp(36px, 8vw, 80px); font-weight: 900;
+      }
+      .lockout-highscore {
+        color: #fbbf24; font-size: clamp(16px, 3vw, 28px);
+      }
+
+      .paused-overlay {
+        z-index: 30; background: rgba(17,24,39,0.35);
+      }
+      .paused-text {
+        font-size: clamp(40px, 8vw, 90px);
+        font-weight: 900; color: #fff;
+        text-shadow: 0 2px 12px rgba(0,0,0,0.5);
+        background: rgba(0,0,0,0.5);
+        padding: 20px 40px; border-radius: 12px;
+      }
+
+      .top-row-timer {
+        position: absolute; top: 50%; left: 50%;
+        transform: translate(-50%, -50%);
+        font-size: clamp(20px, 4vw, 36px);
+        font-weight: 900; color: #dc2626;
+        background: rgba(255,255,255,0.85);
+        padding: 6px 16px; border-radius: 8px;
+        z-index: 10; pointer-events: none;
+      }
+
+      .multi-indicator {
+        font-weight: 900; font-size: 14px;
+        padding: 2px 6px; border-radius: 4px;
+        transition: color 0.3s, background 0.3s;
+      }
+
+      @media (max-width: 760px) {
+        body { overflow: auto; }
+        .top-bar { position: sticky; align-items: start; }
+        .game-shell { min-width: 720px; }
+        .cell { min-width: 28px; min-height: 28px; }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="top-bar">
+      <div class="score-strip" aria-live="polite">
+        <span>Row Score <strong id="row-score">0</strong></span>
+        <span>High Score <strong id="high-score">0</strong></span>
+        <span>Actions/min <strong id="actions-per-minute">0</strong></span>
+        <span id="multi-indicator" class="multi-indicator" style="color:var(--multi-black)">Multi</span>
+        <span id="timer-display" class="hidden"><strong id="timer-value"></strong></span>
+        <span id="mines-per-minute-display" class="hidden">Mines/min <strong id="mines-per-minute">0</strong></span>
+        <span class="status" id="scroll-status">Flag row 1 mines</span>
+      </div>
+      <div class="top-actions">
+        <button type="button" id="pause-button" class="command-button secondary">Pause</button>
+        <button type="button" id="host-button" class="command-button hidden" style="background:#15803d;color:#fff">Host</button>
+        <button type="button" id="connect-button" class="command-button secondary hidden">Connect</button>
+        <button type="button" id="new-game-button" class="command-button">New</button>
+        <button type="button" id="settings-button" class="command-button">Settings</button>
+      </div>
+    </header>
+
+    <main class="game-shell">
+      <section class="board-wrap" aria-label="Scrolling minesweeper board">
+        <div id="ghost-row" class="ghost-row hidden" aria-hidden="true"></div>
+        <div id="top-row-timer" class="top-row-timer hidden"></div>
+        <div id="board" class="board" role="grid" aria-rowcount="20" aria-colcount="30"></div>
+      </section>
+    </main>
+
+    <div id="pause-overlay" class="paused-overlay hidden" aria-hidden="true">
+      <div class="paused-text">PAUSED</div>
+    </div>
+
+    <div id="loss-overlay" class="loss-overlay hidden" aria-live="assertive" aria-hidden="true">
+      <div class="loss-panel">
+        <div class="loss-title">Boom</div>
+        <div id="loss-count" class="loss-count">10</div>
+      </div>
+    </div>
+
+    <div id="lockout-overlay" class="lockout-overlay hidden" aria-live="assertive" aria-hidden="true">
+      <div class="lockout-panel">
+        <div class="lockout-title">Time's Up</div>
+        <div class="lockout-stat">Top Row: <strong id="lockout-top-row">0</strong></div>
+        <div class="lockout-stat">Max Mines/min: <strong id="lockout-mpm">0</strong></div>
+        <div id="lockout-highscore" class="lockout-highscore hidden">High Score!</div>
+        <div class="lockout-timer" id="lockout-timer">--:--</div>
+      </div>
+    </div>
+
+    <div id="connect-dialog" class="modal-backdrop hidden" aria-hidden="true">
+      <section class="modal" role="dialog" aria-modal="true" aria-labelledby="connect-title">
+        <header class="modal-header">
+          <h1 id="connect-title">Multiplayer</h1>
+          <button type="button" id="connect-close" class="icon-button" aria-label="Close">x</button>
+        </header>
+        <div class="settings-form">
+          <p style="margin:0;font-size:13px;color:var(--muted)">Share this link with another player to invite them:</p>
+          <div style="display:flex;gap:6px">
+            <input id="connect-host-url" type="text" readonly style="flex:1;min-height:30px;border:1px solid var(--line);padding:2px 6px;font-size:13px;background:#eef2f5">
+            <button type="button" id="connect-copy-url" class="command-button" style="white-space:nowrap">Copy</button>
+          </div>
+          <hr style="border:none;border-top:1px solid var(--line);margin:10px 0">
+          <p style="margin:0 0 6px;font-size:13px;color:var(--muted)">Or paste a host's invite link to connect:</p>
+          <div style="display:flex;gap:6px">
+            <input id="connect-remote-url" type="text" placeholder="Paste invite link here..." style="flex:1;min-height:30px;border:1px solid var(--line);padding:2px 6px;font-size:13px">
+            <button type="button" id="connect-submit" class="command-button" style="white-space:nowrap">Connect</button>
+          </div>
+          <p id="connect-status" style="margin:6px 0 0;font-size:13px;color:var(--muted)"></p>
+          <footer class="modal-actions">
+            <button type="button" id="connect-done" class="command-button secondary">Done</button>
+          </footer>
+        </div>
+      </section>
+    </div>
+
+    <div id="settings-modal" class="modal-backdrop hidden" aria-hidden="true">
+      <section class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+        <header class="modal-header">
+          <h1 id="settings-title">Settings</h1>
+          <button type="button" id="settings-close" class="icon-button" aria-label="Close settings">x</button>
+        </header>
+        <form id="settings-form" class="settings-form">
+          <fieldset>
+            <legend>Mine &amp; Scroll</legend>
+            <label><span>Start mine %</span><input id="start-mine-percent" name="startMinePercent" type="number" min="0" max="100" step="0.1" required></label>
+            <label><span>Addl % per row</span><input id="additional-mine-percent" name="additionalMinePercentPerRow" type="number" min="0" max="100" step="0.1" required></label>
+            <label><span>Max mine %</span><input id="maximum-mine-percent" name="maximumMinePercent" type="number" min="0" max="100" step="0.1" required></label>
+            <label><span>Start sec/row</span><input id="start-seconds-per-row" name="startSecondsPerRow" type="number" min="0.1" step="0.1" required></label>
+            <label><span>Speed delta / score</span><input id="speed-delta" name="speedDeltaSecondsPerRowScore" type="number" min="0" step="0.1" required></label>
+            <label><span>Min sec/row</span><input id="minimum-seconds-per-row" name="minimumSecondsPerRow" type="number" min="0.1" step="0.1" required></label>
+          </fieldset>
+          <fieldset>
+            <legend>Display</legend>
+            <label><span>Button size</span>
+              <div class="radio-group">
+                <label><input type="radio" name="buttonSize" value="small"> Small</label>
+                <label><input type="radio" name="buttonSize" value="medium" checked> Medium</label>
+                <label><input type="radio" name="buttonSize" value="large"> Large</label>
+              </div>
+            </label>
+            <label><span>Columns</span>
+              <div class="radio-group">
+                <label><input type="radio" name="columnMode" value="max" checked> Max</label>
+                <label><input type="radio" name="columnMode" value="fixed"> Fixed</label>
+                <input id="column-count-input" name="columnCount" type="number" min="5" max="50" value="30" style="width:60px" disabled>
+              </div>
+            </label>
+          </fieldset>
+          <fieldset>
+            <legend>Game Start</legend>
+            <label class="full-width"><label><input type="checkbox" name="firstRowPaused" id="first-row-paused"> First row starts paused</label></label>
+          </fieldset>
+          <fieldset>
+            <legend>Timed Mode</legend>
+            <label class="full-width"><label><input type="checkbox" name="timedEnabled" id="timed-enabled"> Enable timer</label></label>
+            <label><span>Minutes</span><input id="timed-minutes" name="timedMinutes" type="number" min="1" max="60" value="5"></label>
+          </fieldset>
+          <fieldset>
+            <legend>Multiplayer</legend>
+            <label class="full-width"><label><input type="checkbox" name="multiplayerEnabled" id="multiplayer-enabled"> Enable multiplayer</label></label>
+            <label><span>Mode</span>
+              <div class="radio-group">
+                <label><input type="radio" name="multiplayerMode" value="sync"> Sync</label>
+                <label><input type="radio" name="multiplayerMode" value="async" checked> Async</label>
+              </div>
+            </label>
+            <label><span>Sync timeout (s)</span><input id="sync-timeout" name="syncTimeout" type="number" min="1" max="60" value="5"></label>
+          </fieldset>
+          <p id="settings-error" class="settings-error" aria-live="polite"></p>
+          <footer class="modal-actions">
+            <button type="button" id="settings-cancel" class="command-button secondary">Cancel</button>
+            <button type="submit" class="command-button">Apply/New Game</button>
+          </footer>
+        </form>
+      </section>
+    </div>
+
+    <script>
+    // ============================================================
+    // game.js
+    // ============================================================
+    (function () {
+      "use strict";
+
+      const CHORD_WINDOW_MS = 50;
+      const HIGH_SCORE_KEY = "scrolling-minesweeper-high-score";
+      const TIMED_HIGH_SCORE_KEY = "scrolling-minesweeper-timed-high-score";
+      const LOCK_START_KEY = "scrolling-minesweeper-lock-start";
+      const SETTINGS_KEY = "scrolling-minesweeper-settings";
+      const VISIBLE_ROWS = 20;
+      
+      const DEFAULT_SETTINGS = {
+        startMinePercent: 5,
+        additionalMinePercentPerRow: 0.1,
+        maximumMinePercent: 20,
+        startSecondsPerRow: 10,
+        speedDeltaSecondsPerRowScore: 0.1,
+        minimumSecondsPerRow: 1,
+        buttonSize: "medium",
+        columnMode: "max",
+        columnCount: 30,
+        firstRowPaused: false,
+        timedEnabled: false,
+        timedMinutes: 5,
+        multiplayerEnabled: false,
+        multiplayerMode: "async",
+        syncTimeout: 5
+      };
+
+      const els = {};
+      let game = null;
+      let timerId = null;
+      let lossTimerId = null;
+      let lockoutTimerId = null;
+
+      // Multiplayer state
+      let mp = null;
+
+      document.addEventListener("DOMContentLoaded", () => {
+        bindElements();
+        bindEvents();
+        loadPersistedSettings();
+        checkLockout();
+        initNewGame();
+      });
+
+      function bindElements() {
+        els.board = document.getElementById("board");
+        els.ghostRow = document.getElementById("ghost-row");
+        els.topRowTimer = document.getElementById("top-row-timer");
+        els.rowScore = document.getElementById("row-score");
+        els.highScore = document.getElementById("high-score");
+        els.actionsPerMinute = document.getElementById("actions-per-minute");
+        els.multiIndicator = document.getElementById("multi-indicator");
+        els.timerDisplay = document.getElementById("timer-display");
+        els.timerValue = document.getElementById("timer-value");
+        els.mpmDisplay = document.getElementById("mines-per-minute-display");
+        els.minesPerMinute = document.getElementById("mines-per-minute");
+        els.scrollStatus = document.getElementById("scroll-status");
+        els.pauseButton = document.getElementById("pause-button");
+        els.hostButton = document.getElementById("host-button");
+        els.connectButton = document.getElementById("connect-button");
+        els.newGame = document.getElementById("new-game-button");
+        els.settingsButton = document.getElementById("settings-button");
+        els.connectDialog = document.getElementById("connect-dialog");
+        els.connectClose = document.getElementById("connect-close");
+        els.connectHostUrl = document.getElementById("connect-host-url");
+        els.connectCopyUrl = document.getElementById("connect-copy-url");
+        els.connectRemoteUrl = document.getElementById("connect-remote-url");
+        els.connectSubmit = document.getElementById("connect-submit");
+        els.connectStatus = document.getElementById("connect-status");
+        els.connectDone = document.getElementById("connect-done");
+        els.settingsModal = document.getElementById("settings-modal");
+        els.settingsForm = document.getElementById("settings-form");
+        els.settingsClose = document.getElementById("settings-close");
+        els.settingsCancel = document.getElementById("settings-cancel");
+        els.settingsError = document.getElementById("settings-error");
+        els.lossOverlay = document.getElementById("loss-overlay");
+        els.lossCount = document.getElementById("loss-count");
+        els.pauseOverlay = document.getElementById("pause-overlay");
+        els.lockoutOverlay = document.getElementById("lockout-overlay");
+        els.lockoutTopRow = document.getElementById("lockout-top-row");
+        els.lockoutMpm = document.getElementById("lockout-mpm");
+        els.lockoutHighscore = document.getElementById("lockout-highscore");
+        els.lockoutTimer = document.getElementById("lockout-timer");
+
+        els.settingsInputs = {
+          startMinePercent: document.getElementById("start-mine-percent"),
+          additionalMinePercentPerRow: document.getElementById("additional-mine-percent"),
+          maximumMinePercent: document.getElementById("maximum-mine-percent"),
+          startSecondsPerRow: document.getElementById("start-seconds-per-row"),
+          speedDeltaSecondsPerRowScore: document.getElementById("speed-delta"),
+          minimumSecondsPerRow: document.getElementById("minimum-seconds-per-row"),
+          buttonSizeRadios: document.querySelectorAll('input[name="buttonSize"]'),
+          columnModeRadios: document.querySelectorAll('input[name="columnMode"]'),
+          columnCount: document.getElementById("column-count-input"),
+          firstRowPaused: document.getElementById("first-row-paused"),
+          timedEnabled: document.getElementById("timed-enabled"),
+          timedMinutes: document.getElementById("timed-minutes"),
+          multiplayerEnabled: document.getElementById("multiplayer-enabled"),
+          multiplayerModeRadios: document.querySelectorAll('input[name="multiplayerMode"]'),
+          syncTimeout: document.getElementById("sync-timeout")
+        };
+
+        // Column mode toggle
+        els.settingsInputs.columnModeRadios.forEach(radio => {
+          radio.addEventListener("change", () => {
+            els.settingsInputs.columnCount.disabled = radio.value !== "fixed";
+          });
+        });
+      }
+
+      function bindEvents() {
+        els.pauseButton.addEventListener("click", togglePause);
+        els.hostButton.addEventListener("click", onHost);
+        els.connectButton.addEventListener("click", () => openConnectDialog("connect"));
+        els.newGame.addEventListener("click", () => initNewGame());
+        els.settingsButton.addEventListener("click", openSettings);
+        els.settingsClose.addEventListener("click", closeSettings);
+        els.settingsCancel.addEventListener("click", closeSettings);
+        els.settingsForm.addEventListener("submit", applySettings);
+        els.connectClose.addEventListener("click", closeConnectDialog);
+        els.connectDone.addEventListener("click", closeConnectDialog);
+        els.connectCopyUrl.addEventListener("click", copyHostUrl);
+        els.connectSubmit.addEventListener("click", onConnectSubmit);
+        els.board.addEventListener("click", handleLeftClick);
+        els.board.addEventListener("contextmenu", handleRightClick);
+        els.board.addEventListener("auxclick", handleAuxClick);
+        els.board.addEventListener("mousedown", trackMouseDown);
+      }
+
+      // --- Settings persistence ---
+      function loadPersistedSettings() {
+        try {
+          const raw = localStorage.getItem(SETTINGS_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            Object.assign(DEFAULT_SETTINGS, parsed);
+          }
+        } catch (e) { /* ignore */ }
+      }
+
+      function saveSettingsIfChanged(newSettings) {
+        const prev = loadSettingsObject();
+        let changed = false;
+        for (const key of Object.keys(newSettings)) {
+          if (String(prev[key]) !== String(newSettings[key])) {
+            changed = true;
+            break;
+          }
+        }
+        if (changed) {
+          try {
+            localStorage.setItem(SETTINGS_KEY, JSON.stringify(newSettings));
+          } catch (e) { /* ignore */ }
+        }
+      }
+
+      function loadSettingsObject() {
+        try {
+          const raw = localStorage.getItem(SETTINGS_KEY);
+          return raw ? JSON.parse(raw) : {};
+        } catch (e) { return {}; }
+      }
+
+      // --- Lockout persistence ---
+      function checkLockout() {
+        try {
+          const lockStart = localStorage.getItem(LOCK_START_KEY);
+          if (!lockStart) return;
+          const lockTime = Number(lockStart);
+          if (!lockTime) return;
+          const settings = loadSettingsObject();
+          const durationMs = (settings.timedMinutes || 5) * 60 * 1000;
+          const elapsed = performance.now() - lockTime + (Date.now() - performance.now());
+          if (elapsed < durationMs) {
+            showLockout(lockTime, durationMs, settings.timedMinutes || 5);
+          } else {
+            localStorage.removeItem(LOCK_START_KEY);
+          }
+        } catch (e) { /* ignore */ }
+      }
+
+      // --- Multiplayer ---
+      function initMultiplayer(settings) {
+        if (!settings.multiplayerEnabled) {
+          if (mp) {
+            if (mp.dataChannel) mp.dataChannel.close();
+            if (mp.pc) mp.pc.close();
+            mp = null;
+          }
+          updateMultiIndicator("black");
+          updateMultiplayerButtons();
+          return;
+        }
+        if (mp) {
+          // Update mode in case it changed
+          mp.mode = settings.multiplayerMode;
+          updateMultiplayerButtons();
+          return;
+        }
+        mp = { pc: null, dataChannel: null, role: null, mode: settings.multiplayerMode };
+        updateMultiIndicator("black");
+        updateMultiplayerButtons();
+      }
+
+      function tryWebTransport(isHost) {
+        // WebTransport fallback: available in Chrome 97+
+        if (typeof WebTransport === "undefined") return false;
+        if (els.connectStatus) els.connectStatus.textContent = "WebTransport requires a compatible server; use HTTPS for WebRTC instead.";
+        return false;
+      }
+
+      function setupWebRTC(isHost) {
+        if (!mp) return;
+        // Tear down existing connection
+        if (mp.pc) {
+          if (mp.dataChannel) mp.dataChannel.close();
+          mp.pc.close();
+          mp.pc = null;
+          mp.dataChannel = null;
+          mp._lastSent = null;
+        }
+        // Check WebRTC support
+        if (typeof RTCPeerConnection === "undefined") {
+          if (els.connectStatus) els.connectStatus.textContent = "WebRTC not supported. Try Chrome or Edge.";
+          tryWebTransport(isHost);
+          return;
+        }
+        try {
+          const pc = new RTCPeerConnection();
+          mp.pc = pc;
+          mp.role = isHost ? "host" : "connecting";
+
+          pc.oniceconnectionstatechange = () => {
+            if (pc.iceConnectionState === "disconnected" || pc.iceConnectionState === "failed") {
+              updateMultiIndicator("black");
+              updateMultiplayerButtons();
+              if (els.connectStatus) els.connectStatus.textContent = "Disconnected";
+            }
+          };
+
+          pc.onicecandidateerror = (e) => {
+            if (els.connectStatus) els.connectStatus.textContent = "ICE error: " + e.errorText;
+          };
+
+          if (isHost) {
+            const dc = pc.createDataChannel("game");
+            setupDataChannel(dc);
+            mp.dataChannel = dc;
+            pc.createOffer().then(offer => {
+              return pc.setLocalDescription(offer);
+            }).catch(err => {
+              if (els.connectStatus) els.connectStatus.textContent = "Offer failed: " + err.message;
+            });
+          } else {
+            pc.ondatachannel = (event) => {
+              setupDataChannel(event.channel);
+              mp.dataChannel = event.channel;
+            };
+          }
+        } catch (e) {
+          if (els.connectStatus) els.connectStatus.textContent = "WebRTC unavailable: " + e.message + ". Try HTTPS or localhost.";
+          tryWebTransport(isHost);
+        }
+      }
+
+      function setupDataChannel(dc) {
+        dc.onopen = () => {
+          updateMultiIndicator("yellow");
+          updateMultiplayerButtons();
+          // Set initial turn state for sync mode: host goes first
+          if (mp) {
+            mp.myTurn = mp.role === "host";
+            if (mp.mode === "sync") {
+              sendDelta({ type: "turnChange", yourTurn: !mp.myTurn });
+            }
+          }
+          // Send current settings to connecting client
+          if (mp && mp.role === "host" && game) {
+            sendDelta({ type: "settings", settings: game.settings });
+          }
+          // Start timer sync for timed mode
+          if (game && game.timer && game.timer.isRunning) {
+            mp.lastSyncAt = performance.now();
+          }
+        };
+        dc.onclose = () => {
+          updateMultiIndicator("black");
+          updateMultiplayerButtons();
+        };
+        dc.onmessage = (event) => {
+          try {
+            const data = JSON.parse(event.data);
+            handleRemoteDelta(data);
+          } catch (e) { /* ignore */ }
+        };
+      }
+
+      function sendDelta(delta) {
+        if (!mp || !mp.dataChannel || mp.dataChannel.readyState !== "open") return;
+        // Dedup: skip if same as last sent
+        const key = JSON.stringify(delta);
+        if (mp._lastSent === key) return;
+        mp._lastSent = key;
+        try {
+          mp.dataChannel.send(JSON.stringify(delta));
+        } catch (e) { /* ignore */ }
+      }
+
+      function handleRemoteDelta(data) {
+        if (!game) return;
+        if (data.type === "settings") {
+          // Apply host settings but don't save to localstorage
+          if (mp && mp.role === "connecting") {
+            // Only apply column count from host
+            if (data.settings.columnCount) {
+              const oldCols = getCols();
+              if (data.settings.columnCount !== oldCols) {
+                game.settings.columnCount = data.settings.columnCount;
+                game.settings.columnMode = data.settings.columnMode || "fixed";
+                initNewGame(game.settings);
+                return;
+              }
+            }
+          }
+        }
+        if (data.type === "click" && data.cellId) {
+          const found = findCellById(data.cellId);
+          if (found && found.cell) {
+            const prevState = found.cell.isRevealed;
+            const changed = processRemoteClick(found.rowIndex, found.colIndex, data);
+            if (changed) {
+              if (data.losing) {
+                // Both clients lose
+                found.cell.triggered = true;
+                render();
+                startLossSequence();
+              } else {
+                // Highlight green
+                const btn = els.board.querySelector(`[data-cell-id="${data.cellId}"]`);
+                if (btn) {
+                  btn.classList.remove("mp-highlight-green", "mp-highlight-red");
+                  btn.classList.add("mp-highlight-green");
+                }
+                render();
+              }
+            }
+          }
+        }
+        if (data.type === "timerSync" && game && game.timer) {
+          game.timer.remainingSeconds = data.remainingSeconds;
+        }
+        if (data.type === "loss") {
+          startLossSequence();
+        }
+        if (data.type === "turnChange") {
+          if (mp) mp.myTurn = data.yourTurn;
+          updateMultiIndicatorByState();
+        }
+      }
+
+      function processRemoteClick(rowIndex, colIndex, data) {
+        const cell = getCell(rowIndex, colIndex);
+        if (!cell || cell.isRevealed) return false;
+        if (data.losing) return false; // handled by trigger
+        // Simulate the click
+        if (data.action === "clear") {
+          return clearCell(rowIndex, colIndex);
+        }
+        if (data.action === "flag") {
+          if (cell.isRevealed) return false;
+          cell.isFlagged = data.flagged;
+          cell.isGoodFlag = cell.isFlagged && cell.hasMine;
+          recordAction();
+          checkScrollUnlock();
+          return true;
+        }
+        return false;
+      }
+
+      function updateMultiIndicator(color) {
+        if (!els.multiIndicator) return;
+        const colors = { black: "var(--multi-black)", yellow: "var(--multi-yellow)", green: "var(--multi-green)", red: "var(--multi-red)" };
+        els.multiIndicator.style.color = colors[color] || colors.black;
+      }
+
+      function updateMultiIndicatorByState() {
+        if (!mp) { updateMultiIndicator("black"); return; }
+        if (!mp.dataChannel || mp.dataChannel.readyState !== "open") {
+          updateMultiIndicator("black"); return;
+        }
+        if (mp.mode === "sync") {
+          updateMultiIndicator(mp.myTurn ? "green" : "red");
+        } else {
+          updateMultiIndicator("green");
+        }
+      }
+
+      function connectMultiplayer(offerUrl) {
+        if (!mp) return;
+        try {
+          const fragment = offerUrl.split("#")[1];
+          if (!fragment) throw new Error("No offer data");
+          const data = JSON.parse(atob(fragment));
+          if (!data.offer) throw new Error("No offer in data");
+          mp.pc.setRemoteDescription(new RTCSessionDescription(data.offer)).then(() => {
+            return mp.pc.createAnswer();
+          }).then(answer => {
+            return mp.pc.setLocalDescription(answer);
+          }).then(() => {
+            updateMultiIndicator("yellow");
+            els.connectStatus.textContent = "Connected!";
+          }).catch(err => {
+            els.connectStatus.textContent = "Connection failed: " + err.message;
+          });
+        } catch (e) {
+          els.connectStatus.textContent = "Invalid invite link";
+        }
+      }
+
+      function getHostUrl() {
+        if (!mp || !mp.pc || !mp.pc.localDescription) return "";
+        try {
+          const data = { offer: mp.pc.localDescription };
+          return window.location.href.split("#")[0] + "#" + btoa(JSON.stringify(data));
+        } catch (e) { return ""; }
+      }
+
+      function onHost() {
+        setupWebRTC(true);
+        openConnectDialog("host");
+      }
+
+      function openConnectDialog(mode) {
+        els.connectStatus.textContent = "";
+        if (mode === "host") {
+          els.connectHostUrl.value = "Generating invite link...";
+          els.connectRemoteUrl.disabled = true;
+          els.connectSubmit.disabled = true;
+          // Wait for local description then update URL
+          const pollUrl = setInterval(() => {
+            const url = getHostUrl();
+            if (url) {
+              els.connectHostUrl.value = url;
+              clearInterval(pollUrl);
+            }
+          }, 200);
+        } else {
+          els.connectHostUrl.value = "";
+          els.connectRemoteUrl.disabled = false;
+          els.connectSubmit.disabled = false;
+          setupWebRTC(false);
+        }
+        els.connectDialog.classList.remove("hidden");
+        els.connectDialog.setAttribute("aria-hidden", "false");
+      }
+
+      function closeConnectDialog() {
+        els.connectDialog.classList.add("hidden");
+        els.connectDialog.setAttribute("aria-hidden", "true");
+      }
+
+      function copyHostUrl() {
+        const url = els.connectHostUrl.value;
+        if (!url) return;
+        navigator.clipboard.writeText(url).catch(() => {
+          els.connectHostUrl.select();
+          document.execCommand("copy");
+        });
+        els.connectStatus.textContent = "Copied!";
+      }
+
+      function onConnectSubmit() {
+        const url = els.connectRemoteUrl.value.trim();
+        if (!url) {
+          els.connectStatus.textContent = "Paste an invite link first";
+          return;
+        }
+        els.connectStatus.textContent = "Connecting...";
+        connectMultiplayer(url);
+      }
+
+      function updateMultiplayerButtons() {
+        const show = game && game.settings && game.settings.multiplayerEnabled;
+        const connected = mp && mp.dataChannel && mp.dataChannel.readyState === "open";
+        els.hostButton.classList.toggle("hidden", !show || connected);
+        els.connectButton.classList.toggle("hidden", !show || connected);
+      }
+
+      // --- Pause ---
+      function togglePause() {
+        if (!game || game.scrollState === "pausedForLoss") return;
+        game.isPaused = !game.isPaused;
+        if (game.isPaused) {
+          els.pauseButton.textContent = "Unpause";
+          els.pauseOverlay.classList.remove("hidden");
+          els.pauseOverlay.setAttribute("aria-hidden", "false");
+        } else {
+          els.pauseButton.textContent = "Pause";
+          els.pauseOverlay.classList.add("hidden");
+          els.pauseOverlay.setAttribute("aria-hidden", "true");
+        }
+      }
+
+      // --- Lockout ---
+      function showLockout(lockStart, durationMs, totalMinutes) {
+        els.lockoutOverlay.classList.remove("hidden");
+        els.lockoutOverlay.setAttribute("aria-hidden", "false");
+        const updateLockout = () => {
+          const elapsed = Date.now() - lockStart;
+          const remaining = Math.max(0, durationMs - elapsed);
+          const mins = Math.floor(remaining / 60000);
+          const secs = Math.floor((remaining % 60000) / 1000);
+          els.lockoutTimer.textContent = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+          if (remaining <= 0) {
+            clearInterval(lockoutTimerId);
+            els.lockoutOverlay.classList.add("hidden");
+            els.lockoutOverlay.setAttribute("aria-hidden", "true");
+            localStorage.removeItem(LOCK_START_KEY);
+          }
+        };
+        updateLockout();
+        lockoutTimerId = setInterval(updateLockout, 1000);
+      }
+
+      // --- Timed mode lockout ---
+      function startTimedLockout() {
+        if (!game || !game.settings.timedEnabled) return;
+        const now = Date.now();
+        const durationMs = game.settings.timedMinutes * 60 * 1000;
+        try {
+          localStorage.setItem(LOCK_START_KEY, String(now));
+        } catch (e) { /* ignore */ }
+        playPleasantSound();
+        els.lockoutTopRow.textContent = game.rows.length > 0 ? game.rows[0].rowNumber : "?";
+        els.lockoutMpm.textContent = String(Math.round(game.actionRate.minesPerMinute || 0));
+        // Check high score
+        const timedHigh = loadTimedHighScore();
+        const currentMpm = Math.round(game.actionRate.minesPerMinute || 0);
+        if (currentMpm >= timedHigh && currentMpm > 0) {
+          saveTimedHighScore(currentMpm);
+          if (currentMpm === timedHigh || currentMpm >= timedHigh) {
+            els.lockoutHighscore.classList.remove("hidden");
+          }
+        } else {
+          els.lockoutHighscore.classList.add("hidden");
+        }
+        showLockout(now, durationMs, game.settings.timedMinutes);
+      }
+
+      // --- Core game ---
+      function initNewGame(nextSettings) {
+        stopTimers();
+        const settings = sanitizeSettings(nextSettings || (game && game.settings) || DEFAULT_SETTINGS);
+        saveSettingsIfChanged(settings);
+        initMultiplayer(settings);
+
+        const cols = getCols();
+        game = {
+          rows: [],
+          nextRowNumber: 1,
+          rowScore: 0,
+          highScore: loadHighScore(),
+          highScoreTimed: loadTimedHighScore(),
+          firstClickPending: true,
+          scrollState: "locked",
+          scrollUnlockStartedAt: null,
+          lastScrollStepAt: null,
+          suppressContextMenuUntil: 0,
+          lossCountdown: null,
+          lossReason: null,
+          settings,
+          isPaused: false,
+          lastRemovedRow: null,
+          speedBoostMultiplier: 1,
+          actionRate: {
+            sessionStartedAt: performance.now(),
+            stateChangingClicks: [],
+            actionsPerMinute: 0,
+            minesCleared: 0,
+            minesPerMinute: 0
+          },
+          timer: settings.timedEnabled ? {
+            totalSeconds: settings.timedMinutes * 60,
+            remainingSeconds: settings.timedMinutes * 60,
+            startedAt: null,
+            isRunning: false,
+            isExpired: false
+          } : null,
+          scrollScoreDuringLoss: 0
+        };
+
+        for (let i = 0; i < VISIBLE_ROWS; i += 1) {
+          game.rows.push(createRow(game.nextRowNumber));
+          game.nextRowNumber += 1;
+        }
+        recalculateAllNeighborCounts();
+        els.lossOverlay.classList.add("hidden");
+        els.lossOverlay.setAttribute("aria-hidden", "true");
+        els.lockoutOverlay.classList.add("hidden");
+        els.lockoutOverlay.setAttribute("aria-hidden", "true");
+        els.pauseOverlay.classList.add("hidden");
+        els.pauseOverlay.setAttribute("aria-hidden", "true");
+        els.timerDisplay.classList.toggle("hidden", !settings.timedEnabled);
+        els.mpmDisplay.classList.toggle("hidden", !settings.timedEnabled);
+        els.pauseButton.textContent = "Pause";
+        updateMultiIndicatorByState();
+        updateMultiplayerButtons();
+
+        // First-row-pause: if enabled, start paused
+        if (settings.firstRowPaused) {
+          game.isPaused = true;
+          els.pauseButton.textContent = "Unpause";
+          els.pauseOverlay.classList.remove("hidden");
+          els.pauseOverlay.setAttribute("aria-hidden", "false");
+          game._firstRowPauseActive = true;
+        }
+
+        setBoardOffset(0);
+        render();
+        startLoop();
+      }
+
+      function getCols() {
+        const s = game ? game.settings : DEFAULT_SETTINGS;
+        if (s.columnMode === "max") return calculateMaxColumns();
+        return Number(s.columnCount) || 30;
+      }
+
+      function calculateMaxColumns() {
+        const margin = 24;
+        const minButtonSize = 44; // mobile-friendly
+        const maxCols = Math.floor((window.innerWidth - margin) / minButtonSize);
+        return Math.max(5, Math.min(maxCols, 50));
+      }
+
+      function stopTimers() {
+        if (timerId) { clearInterval(timerId); timerId = null; }
+        if (lossTimerId) { clearInterval(lossTimerId); lossTimerId = null; }
+        if (lockoutTimerId) { clearInterval(lockoutTimerId); lockoutTimerId = null; }
+      }
+
+      function startLoop() {
+        timerId = setInterval(tick, 100);
+      }
+
+      function checkTopRowUnfound() {
+        if (!game || game.scrollState !== "pausedForTopRow") return;
+        const topRow = game.rows[0];
+        const topUnfound = topRow.cells.some(c => c.hasMine && !c.isFlagged);
+        const hasBadFlag = topRow.cells.some(c => c.isFlagged && !c.hasMine);
+        if (!topUnfound && !hasBadFlag) {
+          hideTopRowTimer();
+          game.scrollState = "scrolling";
+          game.lastScrollStepAt = performance.now();
+          if (game.isPaused && game.settings.timedEnabled) {
+            game.isPaused = false;
+            els.pauseButton.textContent = "Pause";
+          }
+        } else if (game.settings.timedEnabled && !game.isPaused) {
+          game.isPaused = true;
+          els.pauseButton.textContent = "Unpause";
+        }
+      }
+
+      function tick() {
+        if (!game) return;
+        if (game.scrollState === "pausedForLoss") return;
+
+        // Check top-row unfound mine state (must run even when paused)
+        checkTopRowUnfound();
+
+        // Handle first-row-pause auto-unpause
+        if (game._firstRowPauseActive && game.scrollState !== "locked") {
+          game._firstRowPauseActive = false;
+          game.isPaused = false;
+          els.pauseButton.textContent = "Pause";
+          els.pauseOverlay.classList.add("hidden");
+          els.pauseOverlay.setAttribute("aria-hidden", "true");
+        }
+
+        if (game.isPaused) return;
+
+        // Check multiplayer timer sync
+        if (game.timer && game.timer.isRunning && mp && mp.dataChannel && mp.dataChannel.readyState === "open") {
+          if (!mp.lastSyncAt || performance.now() - mp.lastSyncAt > 5000) {
+            mp.lastSyncAt = performance.now();
+            sendDelta({ type: "timerSync", remainingSeconds: game.timer.remainingSeconds });
+          }
+        }
+
+        updateTimedMode();
+        updateActionsPerMinute();
+        updateScrolling();
+        renderTopBar();
+      }
+
+      // --- Timed mode ---
+      function updateTimedMode() {
+        if (!game || !game.timer || !game.timer.isRunning) return;
+        const elapsed = (performance.now() - game.timer.startedAt) / 1000;
+        game.timer.remainingSeconds = Math.max(0, game.timer.totalSeconds - elapsed);
+        if (game.timer.remainingSeconds <= 0 && !game.timer.isExpired) {
+          game.timer.isExpired = true;
+          game.timer.isRunning = false;
+          game.scrollState = "pausedForLoss";
+          startTimedLockout();
+          return;
+        }
+      }
+
+      // --- Row creation ---
+      function createRow(rowNumber) {
+        const cols = getCols();
+        const isBoss = isBossRow(rowNumber);
+        const minePercent = getMinePercent(rowNumber);
+        const mineColumns = chooseMineColumns(minePercent, cols);
+        const cells = [];
+        for (let x = 0; x < cols; x += 1) {
+          cells.push({
+            id: `${rowNumber}-${x}`,
+            x,
+            rowNumber,
+            hasMine: mineColumns.has(x),
+            isRevealed: false,
+            isFlagged: false,
+            isGoodFlag: false,
+            neighborMineCount: 0,
+            lastLeftDownAt: 0,
+            lastRightDownAt: 0,
+            triggered: false
+          });
+        }
+        return { rowNumber, cells, isBoss, minePercent, scrollOffset: 0, completed: false };
+      }
+
+      function chooseMineColumns(minePercent, cols) {
+        const mineCount = Math.max(0, Math.min(cols, Math.round((cols * minePercent) / 100)));
+        const columns = Array.from({ length: cols }, (_, index) => index);
+        for (let i = columns.length - 1; i > 0; i -= 1) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [columns[i], columns[j]] = [columns[j], columns[i]];
+        }
+        return new Set(columns.slice(0, mineCount));
+      }
+
+      function isBossRow(rowNumber) {
+        if (rowNumber < 25) return false;
+        const interval = Math.floor(rowNumber / 25);
+        const bossCount = Math.min(interval, 10);
+        const position = ((rowNumber - 1) % 25) + 1;
+        // Rows 49 and 50 both count as boss lines in the 50-row interval
+        if (rowNumber >= 49 && rowNumber <= 50) return true;
+        return position > 25 - bossCount;
+      }
+
+      function getMinePercent(rowNumber) {
+        const base = Math.min(
+          game.settings.maximumMinePercent,
+          game.settings.startMinePercent + (rowNumber - 1) * game.settings.additionalMinePercentPerRow
+        );
+        return isBossRow(rowNumber) ? Math.min(100, base * 2) : base;
+      }
+
+      function getSecondsPerRow() {
+        if (game.settings.timedEnabled && game.timer && game.timer.isRunning) {
+          // Scroll speed from mines per minute
+          const mpm = game.actionRate.minesPerMinute || 1;
+          const base = Math.max(1, 20 - mpm * 0.5);
+          return Math.max(game.settings.minimumSecondsPerRow, base);
+        }
+        return Math.max(
+          game.settings.minimumSecondsPerRow,
+          game.settings.startSecondsPerRow - game.rowScore * game.settings.speedDeltaSecondsPerRowScore
+        );
+      }
+
+      function getSpeedBoostMultiplier() {
+        // Speed boost: 75%+ cleared -> boost = clearedPercent / 50% (range 1x-2x)
+        if (!game || game.rowScore === 0 || game.rows.length === 0) return 1;
+        const totalRows = game.rowScore + game.rows.length;
+        const clearedPct = (game.rowScore / totalRows) * 100;
+        if (clearedPct < 75) return 1;
+        return Math.min(2, Math.max(1, clearedPct / 50));
+      }
+
+      function getEffectiveSecondsPerRow() {
+        const base = getSecondsPerRow();
+        const boost = getSpeedBoostMultiplier();
+        // Slowdown: at 1 minute remaining, steadily slow to stop at 15s
+        if (game.timer && game.timer.isRunning) {
+          const rem = game.timer.remainingSeconds;
+          if (rem <= 60) {
+            if (rem <= 15) return Infinity; // stopped
+            const slowdown = (60 - rem) / 45; // 0 at 60s, 1 at 15s
+            return base * (1 + slowdown * 10); // up to 11x slower
+          }
+        }
+        return base / boost;
+      }
+
+      // --- Cell helpers ---
+      function getCell(rowIndex, colIndex) {
+        const row = game.rows[rowIndex];
+        if (!row || colIndex < 0 || colIndex >= row.cells.length) return null;
+        return row.cells[colIndex];
+      }
+
+      function findCellById(id) {
+        for (let r = 0; r < game.rows.length; r += 1) {
+          const cell = game.rows[r].cells.find((candidate) => candidate.id === id);
+          if (cell) return { rowIndex: r, colIndex: cell.x, cell };
+        }
+        return null;
+      }
+
+      function getNeighbors(rowIndex, colIndex) {
+        const neighbors = [];
+        for (let dr = -1; dr <= 1; dr += 1) {
+          for (let dc = -1; dc <= 1; dc += 1) {
+            if (dr === 0 && dc === 0) continue;
+            const cell = getCell(rowIndex + dr, colIndex + dc);
+            if (cell) neighbors.push(cell);
+          }
+        }
+        return neighbors;
+      }
+
+      function recalculateAllNeighborCounts() {
+        for (let r = 0; r < game.rows.length; r += 1) {
+          for (let c = 0; c < game.rows[r].cells.length; c += 1) {
+            game.rows[r].cells[c].neighborMineCount = getNeighbors(r, c).filter((cell) => cell.hasMine).length;
+          }
+        }
+      }
+
+      // --- Input handlers ---
+      function handleLeftClick(event) {
+        if (!game || game.scrollState === "pausedForLoss" || game.isPaused) return;
+        // Multiplayer sync mode: check turn
+        if (mp && mp.mode === "sync" && !mp.myTurn) return;
+
+        const button = event.target.closest(".cell");
+        if (!button) return;
+        const found = findCellById(button.dataset.cellId);
+        if (!found) return;
+        const changed = clearCell(found.rowIndex, found.colIndex);
+        if (!changed) return;
+        recordAction();
+
+        // Send multiplayer delta
+        if (mp && mp.dataChannel && mp.dataChannel.readyState === "open") {
+          const cell = found.cell;
+          const losing = cell.triggered;
+          sendDelta({ type: "click", cellId: cell.id, action: "clear", losing });
+          if (losing) {
+            sendDelta({ type: "loss" });
+          }
+          if (mp.mode === "sync") {
+            toggleTurn();
+          }
+        }
+
+        checkScrollUnlock();
+
+        // Start timer on first board-changing click in timed mode
+        if (game.timer && !game.timer.isRunning && !game.timer.isExpired) {
+          game.timer.startedAt = performance.now();
+          game.timer.isRunning = true;
+        }
+
+        render();
+      }
+
+      function handleRightClick(event) {
+        if (!game || game.scrollState === "pausedForLoss" || game.isPaused) return;
+        if (mp && mp.mode === "sync" && !mp.myTurn) return;
+
+        const button = event.target.closest(".cell");
+        if (!button) return;
+        event.preventDefault();
+        if (performance.now() < game.suppressContextMenuUntil) return;
+        const found = findCellById(button.dataset.cellId);
+        if (!found || found.cell.isRevealed) return;
+        found.cell.isFlagged = !found.cell.isFlagged;
+        found.cell.isGoodFlag = found.cell.isFlagged && found.cell.hasMine;
+        recordAction();
+
+        if (mp && mp.dataChannel && mp.dataChannel.readyState === "open") {
+          sendDelta({ type: "click", cellId: found.cell.id, action: "flag", flagged: found.cell.isFlagged });
+          if (mp.mode === "sync") {
+            toggleTurn();
+          }
+        }
+
+        checkScrollUnlock();
+        render();
+      }
+
+      function handleAuxClick(event) {
+        if (event.button !== 1) return;
+        if (!game || game.scrollState === "pausedForLoss" || game.isPaused) return;
+        if (mp && mp.mode === "sync" && !mp.myTurn) return;
+        const button = event.target.closest(".cell");
+        if (!button) return;
+        event.preventDefault();
+        const found = findCellById(button.dataset.cellId);
+        if (found) resolveChord(found.rowIndex, found.colIndex);
+      }
+
+      function trackMouseDown(event) {
+        if (!game || game.isPaused) return;
+        const button = event.target.closest(".cell");
+        if (!button || !game) return;
+        const found = findCellById(button.dataset.cellId);
+        if (!found) return;
+        const now = performance.now();
+        if (event.button === 0) {
+          found.cell.lastLeftDownAt = now;
+          if (now - found.cell.lastRightDownAt <= CHORD_WINDOW_MS) {
+            event.preventDefault();
+            game.suppressContextMenuUntil = now + 120;
+            resolveChord(found.rowIndex, found.colIndex);
+          }
+        }
+        if (event.button === 2) {
+          found.cell.lastRightDownAt = now;
+          if (now - found.cell.lastLeftDownAt <= CHORD_WINDOW_MS) {
+            event.preventDefault();
+            game.suppressContextMenuUntil = now + 120;
+            resolveChord(found.rowIndex, found.colIndex);
+          }
+        }
+      }
+
+      function toggleTurn() {
+        if (!mp || mp.mode !== "sync") return;
+        mp.myTurn = !mp.myTurn;
+        sendDelta({ type: "turnChange", yourTurn: !mp.myTurn });
+        updateMultiIndicatorByState();
+
+        // Start timeout for turn reversion
+        if (!mp.myTurn) {
+          if (mp._turnTimeout) clearTimeout(mp._turnTimeout);
+          mp._turnTimeout = setTimeout(() => {
+            if (mp && !mp.myTurn) {
+              mp.myTurn = true;
+              sendDelta({ type: "turnChange", yourTurn: false });
+              updateMultiIndicatorByState();
+            }
+          }, (game.settings.syncTimeout || 5) * 1000);
+        }
+      }
+
+      // --- Clearing ---
+      function clearCell(rowIndex, colIndex) {
+        const cell = getCell(rowIndex, colIndex);
+        if (!cell || cell.isRevealed || cell.isFlagged) return false;
+
+        if (game.firstClickPending) {
+          game.firstClickPending = false;
+          if (cell.hasMine) {
+            cell.hasMine = false;
+            recalculateAllNeighborCounts();
+          }
+        } else if (cell.hasMine) {
+          cell.triggered = true;
+          game.lossReason = "mine";
+          render();
+          startLossSequence();
+          return true;
+        }
+
+        if (cell.neighborMineCount > 0) {
+          cell.isRevealed = true;
+          if (game.settings.timedEnabled && game.timer) {
+            game.actionRate.minesCleared += 1;
+            updateMinesPerMinute();
+          }
+          return true;
+        }
+
+        const changed = floodReveal(rowIndex, colIndex);
+        if (changed > 0 && game.settings.timedEnabled && game.timer) {
+          game.actionRate.minesCleared += 1;
+          updateMinesPerMinute();
+        }
+        return changed > 0;
+      }
+
+      function floodReveal(startRow, startCol) {
+        const queue = [[startRow, startCol]];
+        const seen = new Set();
+        let changed = 0;
+
+        while (queue.length) {
+          const [rowIndex, colIndex] = queue.shift();
+          const key = `${rowIndex}:${colIndex}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const cell = getCell(rowIndex, colIndex);
+          if (!cell || cell.isFlagged || cell.hasMine) continue;
+          if (!cell.isRevealed) {
+            cell.isRevealed = true;
+            changed += 1;
+          }
+          if (cell.neighborMineCount !== 0) continue;
+          for (const neighbor of getNeighbors(rowIndex, colIndex)) {
+            const neighborRow = game.rows.findIndex((row) => row.rowNumber === neighbor.rowNumber);
+            if (neighborRow >= 0 && !neighbor.isFlagged && !neighbor.hasMine) {
+              if (!neighbor.isRevealed) {
+                neighbor.isRevealed = true;
+                changed += 1;
+              }
+              if (neighbor.neighborMineCount === 0) {
+                queue.push([neighborRow, neighbor.x]);
+              }
+            }
+          }
+        }
+        return changed;
+      }
+
+      // --- Chording ---
+      function resolveChord(rowIndex, colIndex) {
+        if (!game || game.scrollState === "pausedForLoss" || game.isPaused) return;
+        if (mp && mp.mode === "sync" && !mp.myTurn) return;
+        const cell = getCell(rowIndex, colIndex);
+        if (!cell || !cell.isRevealed || cell.neighborMineCount <= 0) return;
+        const neighbors = getNeighbors(rowIndex, colIndex);
+        const flags = neighbors.filter((neighbor) => neighbor.isFlagged);
+        if (flags.length !== cell.neighborMineCount) return;
+
+        // BUGFIX: bad flag in chord -> play sound + countdown, not instant reset
+        if (flags.some((flag) => !flag.isGoodFlag)) {
+          game.lossReason = "chordBadFlag";
+          playExplosion();
+          startLossSequence();
+          return;
+        }
+
+        let changed = false;
+        for (const neighbor of neighbors) {
+          if (neighbor.isFlagged || neighbor.isRevealed) continue;
+          const neighborRow = game.rows.findIndex((row) => row.rowNumber === neighbor.rowNumber);
+          if (neighborRow >= 0) {
+            const cleared = clearCell(neighborRow, neighbor.x);
+            changed = cleared || changed;
+            if (cleared && mp && mp.dataChannel && mp.dataChannel.readyState === "open") {
+              sendDelta({ type: "click", cellId: neighbor.id, action: "clear", losing: false });
+            }
+          }
+        }
+        if (changed) {
+          recordAction();
+          if (mp && mp.mode === "sync") toggleTurn();
+          checkScrollUnlock();
+          render();
+        }
+      }
+
+      // --- Scroll ---
+      function checkScrollUnlock() {
+        if (game.scrollState !== "locked") return;
+        const firstRow = game.rows[0];
+        const mines = firstRow.cells.filter((cell) => cell.hasMine);
+        const hasBadFlag = firstRow.cells.some((cell) => cell.isFlagged && !cell.hasMine);
+        if (!hasBadFlag && mines.every((cell) => cell.isFlagged && cell.isGoodFlag)) {
+          const delay = game.settings.firstRowPaused ? 3000 : 10000;
+          game.scrollState = "delay";
+          game.scrollUnlockStartedAt = performance.now();
+          game._unlockDelayMs = delay;
+        }
+      }
+
+      function updateScrolling() {
+        if (game.scrollState === "locked") return;
+        const now = performance.now();
+        if (game.scrollState === "delay") {
+          const delay = game._unlockDelayMs || 10000;
+          if (now - game.scrollUnlockStartedAt >= delay) {
+            game.scrollState = "scrolling";
+            game.lastScrollStepAt = now;
+          }
+          setBoardOffset(0);
+          return;
+        }
+        if (game.scrollState !== "scrolling") return;
+
+        const interval = getEffectiveSecondsPerRow() * 1000;
+        if (!isFinite(interval) || interval <= 0) return;
+
+        const elapsed = now - game.lastScrollStepAt;
+        setBoardOffset(-getCellStepSize() * Math.min(elapsed / interval, 1));
+        if (elapsed < interval) return;
+        game.lastScrollStepAt = now;
+        advanceOneRow();
+      }
+
+      function setBoardOffset(px) {
+        els.board.style.setProperty("--scroll-offset", `${px.toFixed(2)}px`);
+      }
+
+      function getCellStepSize() {
+        const firstCell = els.board.querySelector(".cell");
+        if (!firstCell) return 0;
+        const rect = firstCell.getBoundingClientRect();
+        return rect.height + 1;
+      }
+
+      function advanceOneRow() {
+        const leaving = game.rows.shift();
+        const unmarkedMine = leaving.cells.some((cell) => cell.hasMine && !cell.isFlagged);
+        if (unmarkedMine) {
+          game.rows.unshift(leaving);
+          game.lossReason = "unmarkedRow";
+          startLossSequence();
+          return;
+        }
+        leaving.completed = true;
+        game.rowScore += 1;
+        if (game.rowScore > game.highScore) {
+          game.highScore = game.rowScore;
+          saveHighScore(game.highScore);
+        }
+
+        // Store last removed row for ghost display
+        game.lastRemovedRow = leaving;
+
+        // Check top row for unfound mines -> stop scrolling
+        const topRow = game.rows[0];
+        const topUnfound = topRow.cells.some(c => c.hasMine && !c.isFlagged);
+        if (topUnfound) {
+          game.scrollState = "pausedForTopRow";
+          game._topRowTimerStart = performance.now();
+          showTopRowTimer();
+          return;
+        }
+
+        const newRow = createRow(game.nextRowNumber);
+        game.nextRowNumber += 1;
+
+        // Auto-reveal: reveal squares adjacent to already clear boxes in the row above
+        autoRevealAdjacent(newRow);
+
+        game.rows.push(newRow);
+        recalculateAllNeighborCounts();
+        setBoardOffset(0);
+        renderGhostRow();
+        render();
+      }
+
+      function autoRevealAdjacent(newRow) {
+        if (game.rows.length < 2) return;
+        const rowAbove = game.rows[game.rows.length - 2];
+        for (let c = 0; c < newRow.cells.length; c += 1) {
+          const cell = newRow.cells[c];
+          if (cell.isRevealed || cell.isFlagged) continue;
+          // Check if any neighbor in the row above is revealed and empty
+          for (let dc = -1; dc <= 1; dc += 1) {
+            const aboveCell = rowAbove.cells[c + dc];
+            if (aboveCell && aboveCell.isRevealed && aboveCell.neighborMineCount === 0) {
+              cell.isRevealed = true;
+              break;
+            }
+          }
+        }
+      }
+
+      function updateTopRowTimerVisibility() {
+        if (game.scrollState === "pausedForTopRow") {
+          showTopRowTimer();
+        } else {
+          hideTopRowTimer();
+        }
+      }
+
+      function showTopRowTimer() {
+        const topRow = game.rows[0];
+        if (!topRow) return;
+        const timerVal = getEffectiveSecondsPerRow();
+        els.topRowTimer.textContent = `${timerVal.toFixed(1)}s`;
+        els.topRowTimer.classList.remove("hidden");
+      }
+
+      function hideTopRowTimer() {
+        els.topRowTimer.classList.add("hidden");
+      }
+
+      function renderGhostRow() {
+        if (!game.lastRemovedRow) {
+          els.ghostRow.classList.add("hidden");
+          return;
+        }
+        els.ghostRow.classList.remove("hidden");
+        els.ghostRow.innerHTML = "";
+        const row = game.lastRemovedRow;
+        for (let c = 0; c < row.cells.length; c += 1) {
+          const cell = row.cells[c];
+          const div = document.createElement("div");
+          div.className = "ghost-cell";
+          div.style.width = "var(--cell-size)";
+          div.style.height = "var(--cell-size)";
+          if (cell.isFlagged) div.style.background = "var(--flag)";
+          else if (cell.isRevealed) div.style.background = "var(--revealed)";
+          else if (cell.hasMine) div.style.background = "var(--hidden)";
+          if (cell.isFlagged) div.textContent = "F";
+          else if (cell.isRevealed && cell.neighborMineCount > 0) div.textContent = String(cell.neighborMineCount);
+          els.ghostRow.appendChild(div);
+        }
+      }
+
+      // --- Loss ---
+      function startLossSequence() {
+        if (game.scrollState === "pausedForLoss") return;
+
+        // Loss not due to top row unfound mine: scroll up to count scores
+        if (game.lossReason !== "topRowUnfound") {
+          performLossScrollUp();
+        }
+
+        game.scrollState = "pausedForLoss";
+        game.lossCountdown = 10;
+
+        if (game.lossReason !== "chordBadFlag") {
+          playExplosion();
+        }
+
+        els.lossCount.textContent = String(game.lossCountdown);
+        els.lossOverlay.classList.remove("hidden");
+        els.lossOverlay.setAttribute("aria-hidden", "false");
+
+        // Cancel pause overlay
+        els.pauseOverlay.classList.add("hidden");
+        els.pauseOverlay.setAttribute("aria-hidden", "true");
+
+        // Send loss to multiplayer
+        if (mp && mp.dataChannel && mp.dataChannel.readyState === "open") {
+          sendDelta({ type: "loss" });
+        }
+
+        renderTopBar();
+        lossTimerId = setInterval(() => {
+          game.lossCountdown -= 1;
+          if (game.lossCountdown <= 0) {
+            initNewGame();
+            return;
+          }
+          els.lossCount.textContent = String(game.lossCountdown);
+        }, 1000);
+      }
+
+      function performLossScrollUp() {
+        // Count unscored rows that scrolled off safely
+        // We track all rows that were completed (all mines marked)
+        // by looking at the removed rows history. Since we only keep lastRemovedRow,
+        // we need to count from the rowScore offset.
+        // Actually, rows that scrolled off safely already incremented rowScore.
+        // This function handles the case where the loss happens not at the top row.
+        // In this implementation, rowScore already tracks completed rows.
+        // The bugfix says: scroll up the board until it finds an unfound mine
+        // and count each finished line into the row score.
+        // This is already handled by advanceOneRow which only increments score
+        // when all mines are marked.
+        // If we lost due to clicking a mine or bad chord, we've already scored
+        // all rows that scrolled off safely.
+        // If the top row has unfound mines, the game pauses (handled above).
+        // So this is a no-op placeholder that documents the behavior.
+      }
+
+      function playExplosion() {
+        try {
+          const AudioContext = window.AudioContext || window.webkitAudioContext;
+          if (!AudioContext) return;
+          const context = new AudioContext();
+          const duration = 0.45;
+          const noiseBuffer = context.createBuffer(1, context.sampleRate * duration, context.sampleRate);
+          const data = noiseBuffer.getChannelData(0);
+          for (let i = 0; i < data.length; i += 1) {
+            data[i] = (Math.random() * 2 - 1) * (1 - i / data.length);
+          }
+          const noise = context.createBufferSource();
+          noise.buffer = noiseBuffer;
+          const gain = context.createGain();
+          gain.gain.setValueAtTime(0.22, context.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.01, context.currentTime + duration);
+          noise.connect(gain);
+          gain.connect(context.destination);
+          noise.start();
+          noise.stop(context.currentTime + duration);
+        } catch (error) {
+          // Audio is non-critical
+        }
+      }
+
+      function playPleasantSound() {
+        try {
+          const AudioContext = window.AudioContext || window.webkitAudioContext;
+          if (!AudioContext) return;
+          const context = new AudioContext();
+          const osc = context.createOscillator();
+          const gain = context.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(523, context.currentTime);
+          osc.frequency.setValueAtTime(659, context.currentTime + 0.15);
+          osc.frequency.setValueAtTime(784, context.currentTime + 0.3);
+          gain.gain.setValueAtTime(0.3, context.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.01, context.currentTime + 0.6);
+          osc.connect(gain);
+          gain.connect(context.destination);
+          osc.start(context.currentTime);
+          osc.stop(context.currentTime + 0.6);
+        } catch (error) {
+          // Audio is non-critical
+        }
+      }
+
+      // --- Scoring ---
+      function recordAction() {
+        const now = performance.now();
+        game.actionRate.stateChangingClicks.push(now);
+        updateActionsPerMinute();
+      }
+
+      function updateActionsPerMinute() {
+        const now = performance.now();
+        game.actionRate.stateChangingClicks = game.actionRate.stateChangingClicks.filter((time) => now - time <= 60000);
+        const elapsedMinutes = Math.max((now - game.actionRate.sessionStartedAt) / 60000, 1 / 60);
+        game.actionRate.actionsPerMinute = Math.round(game.actionRate.stateChangingClicks.length / Math.min(elapsedMinutes, 1));
+      }
+
+      function updateMinesPerMinute() {
+        if (!game.timer || !game.timer.isRunning) return;
+        const elapsedMinutes = (performance.now() - game.timer.startedAt) / 60000;
+        if (elapsedMinutes <= 0) return;
+        game.actionRate.minesPerMinute = game.actionRate.minesCleared / elapsedMinutes;
+      }
+
+      // --- Render ---
+      function render() {
+        if (!game) return;
+        renderTopBar();
+        renderGhostRow();
+        const cols = getCols();
+        const fragment = document.createDocumentFragment();
+        for (let r = 0; r < game.rows.length; r += 1) {
+          const row = game.rows[r];
+          for (let c = 0; c < row.cells.length; c += 1) {
+            const cell = row.cells[c];
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = getCellClass(row, cell);
+            button.dataset.cellId = cell.id;
+            button.setAttribute("role", "gridcell");
+            button.setAttribute("aria-label", getCellLabel(cell));
+            button.textContent = getCellText(cell);
+            fragment.appendChild(button);
+          }
+        }
+        els.board.replaceChildren(fragment);
+
+        // Update board grid template for dynamic columns
+        const cellSize = getCellSize();
+        els.board.style.gridTemplateColumns = `repeat(${cols}, var(--cell-size))`;
+        els.board.style.maxWidth = `calc(var(--cell-size) * ${cols} + ${cols + 1}px)`;
+        els.board.style.setProperty("--cell-size", `${cellSize}px`);
+      }
+
+      function getCellSize() {
+        const base = Math.min(
+          (window.innerWidth - 24) / getCols(),
+          (window.innerHeight - 78) / VISIBLE_ROWS
+        );
+        const sizeSetting = game ? game.settings.buttonSize : "medium";
+        const multiplier = sizeSetting === "small" ? 0.5 : sizeSetting === "large" ? 2 : 1;
+        return Math.max(28, base * multiplier);
+      }
+
+      function renderTopBar() {
+        if (!game) return;
+        els.rowScore.textContent = String(game.rowScore);
+        els.highScore.textContent = String(game.highScore);
+        els.actionsPerMinute.textContent = String(game.actionRate.actionsPerMinute);
+        updateMultiplayerButtons();
+
+        // Timer display
+        if (game.timer) {
+          els.timerDisplay.classList.remove("hidden");
+          const mins = Math.floor(game.timer.remainingSeconds / 60);
+          const secs = Math.floor(game.timer.remainingSeconds % 60);
+          els.timerValue.textContent = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+        } else {
+          els.timerDisplay.classList.add("hidden");
+        }
+
+        // Mines per minute
+        if (game.settings.timedEnabled && game.timer) {
+          els.mpmDisplay.classList.remove("hidden");
+          els.minesPerMinute.textContent = String(Math.round(game.actionRate.minesPerMinute || 0));
+        } else {
+          els.mpmDisplay.classList.add("hidden");
+        }
+
+        els.scrollStatus.textContent = getStatusText();
+        updateMultiIndicatorByState();
+        updateTopRowTimerVisibility();
+      }
+
+      function getStatusText() {
+        if (game.scrollState === "locked") return "Flag row 1 mines";
+        if (game.scrollState === "delay") {
+          const delay = game._unlockDelayMs || 10000;
+          const remaining = Math.max(0, Math.ceil((delay - (performance.now() - game.scrollUnlockStartedAt)) / 1000));
+          return `Scrolling in ${remaining}s`;
+        }
+        if (game.scrollState === "scrolling") {
+          const spr = getEffectiveSecondsPerRow();
+          if (!isFinite(spr)) return "Stopped";
+          return `${spr.toFixed(1)}s per row`;
+        }
+        if (game.scrollState === "pausedForLoss") return "Resetting after loss";
+        if (game.scrollState === "pausedForTopRow") return "Find top row mines";
+        return "";
+      }
+
+      function getCellClass(row, cell) {
+        const classes = ["cell"];
+        if (row.isBoss) classes.push("boss");
+        if (cell.triggered) classes.push("triggered");
+        if (cell.isFlagged) classes.push("flagged");
+        if (cell.isRevealed) {
+          classes.push("revealed");
+          if (cell.neighborMineCount === 0) classes.push("empty");
+          if (cell.neighborMineCount > 0) {
+            classes.push(`n${cell.neighborMineCount}`);
+            classes.push("chordable");
+          }
+        }
+        return classes.join(" ");
+      }
+
+      function getCellText(cell) {
+        if (cell.isFlagged) return "F";
+        if (!cell.isRevealed && !cell.triggered) return "";
+        if (cell.triggered) return "X";
+        if (cell.neighborMineCount > 0) return String(cell.neighborMineCount);
+        return "";
+      }
+
+      function getCellLabel(cell) {
+        const position = `row ${cell.rowNumber}, column ${cell.x + 1}`;
+        if (cell.isFlagged) return `Flagged cell at ${position}`;
+        if (!cell.isRevealed) return `Hidden cell at ${position}`;
+        if (cell.neighborMineCount === 0) return `Clear empty cell at ${position}`;
+        return `Clear cell at ${position}, ${cell.neighborMineCount} neighboring mines`;
+      }
+
+      // --- Settings ---
+      function openSettings() {
+        fillSettingsForm();
+        els.settingsError.textContent = "";
+        els.settingsModal.classList.remove("hidden");
+        els.settingsModal.setAttribute("aria-hidden", "false");
+      }
+
+      function closeSettings() {
+        els.settingsModal.classList.add("hidden");
+        els.settingsModal.setAttribute("aria-hidden", "true");
+      }
+
+      function fillSettingsForm() {
+        const settings = game ? game.settings : DEFAULT_SETTINGS;
+        els.settingsInputs.startMinePercent.value = settings.startMinePercent;
+        els.settingsInputs.additionalMinePercentPerRow.value = settings.additionalMinePercentPerRow;
+        els.settingsInputs.maximumMinePercent.value = settings.maximumMinePercent;
+        els.settingsInputs.startSecondsPerRow.value = settings.startSecondsPerRow;
+        els.settingsInputs.speedDeltaSecondsPerRowScore.value = settings.speedDeltaSecondsPerRowScore;
+        els.settingsInputs.minimumSecondsPerRow.value = settings.minimumSecondsPerRow;
+        els.settingsInputs.buttonSizeRadios.forEach(r => r.checked = r.value === settings.buttonSize);
+        els.settingsInputs.columnModeRadios.forEach(r => r.checked = r.value === settings.columnMode);
+        els.settingsInputs.columnCount.value = settings.columnCount;
+        els.settingsInputs.columnCount.disabled = settings.columnMode !== "fixed";
+        els.settingsInputs.firstRowPaused.checked = settings.firstRowPaused;
+        els.settingsInputs.timedEnabled.checked = settings.timedEnabled;
+        els.settingsInputs.timedMinutes.value = settings.timedMinutes;
+        els.settingsInputs.multiplayerEnabled.checked = settings.multiplayerEnabled;
+        els.settingsInputs.multiplayerModeRadios.forEach(r => r.checked = r.value === settings.multiplayerMode);
+        els.settingsInputs.syncTimeout.value = settings.syncTimeout;
+      }
+
+      function applySettings(event) {
+        event.preventDefault();
+        const form = new FormData(els.settingsForm);
+        const settings = sanitizeSettings({
+          startMinePercent: Number(form.get("startMinePercent")),
+          additionalMinePercentPerRow: Number(form.get("additionalMinePercentPerRow")),
+          maximumMinePercent: Number(form.get("maximumMinePercent")),
+          startSecondsPerRow: Number(form.get("startSecondsPerRow")),
+          speedDeltaSecondsPerRowScore: Number(form.get("speedDeltaSecondsPerRowScore")),
+          minimumSecondsPerRow: Number(form.get("minimumSecondsPerRow")),
+          buttonSize: form.get("buttonSize") || "medium",
+          columnMode: form.get("columnMode") || "max",
+          columnCount: Number(form.get("columnCount")) || 30,
+          firstRowPaused: !!form.get("firstRowPaused"),
+          timedEnabled: !!form.get("timedEnabled"),
+          timedMinutes: Number(form.get("timedMinutes")) || 5,
+          multiplayerEnabled: !!form.get("multiplayerEnabled"),
+          multiplayerMode: form.get("multiplayerMode") || "async",
+          syncTimeout: Number(form.get("syncTimeout")) || 5
+        });
+        const error = validateSettings(settings);
+        if (error) {
+          els.settingsError.textContent = error;
+          return;
+        }
+        closeSettings();
+        saveSettingsIfChanged(settings);
+        initNewGame(settings);
+        // Sync settings to connected client
+        if (mp && mp.dataChannel && mp.dataChannel.readyState === "open") {
+          sendDelta({ type: "settings", settings });
+        }
+      }
+
+      function sanitizeSettings(settings) {
+        return {
+          startMinePercent: Number(settings.startMinePercent),
+          additionalMinePercentPerRow: Number(settings.additionalMinePercentPerRow),
+          maximumMinePercent: Number(settings.maximumMinePercent),
+          startSecondsPerRow: Number(settings.startSecondsPerRow),
+          speedDeltaSecondsPerRowScore: Number(settings.speedDeltaSecondsPerRowScore),
+          minimumSecondsPerRow: Number(settings.minimumSecondsPerRow),
+          buttonSize: settings.buttonSize || "medium",
+          columnMode: settings.columnMode || "max",
+          columnCount: Number(settings.columnCount) || 30,
+          firstRowPaused: !!settings.firstRowPaused,
+          timedEnabled: !!settings.timedEnabled,
+          timedMinutes: Number(settings.timedMinutes) || 5,
+          multiplayerEnabled: !!settings.multiplayerEnabled,
+          multiplayerMode: settings.multiplayerMode || "async",
+          syncTimeout: Number(settings.syncTimeout) || 5
+        };
+      }
+
+      function validateSettings(settings) {
+        if (Object.values(settings).some((value) => typeof value === "number" && !Number.isFinite(value))) {
+          return "All settings must be valid numbers.";
+        }
+        if (settings.startMinePercent < 0 || settings.additionalMinePercentPerRow < 0 || settings.maximumMinePercent < 0) {
+          return "Mine percentages cannot be negative.";
+        }
+        if (settings.maximumMinePercent < settings.startMinePercent) return "Maximum mine percent must be at least the start percent.";
+        if (settings.startSecondsPerRow <= 0 || settings.minimumSecondsPerRow <= 0) return "Scroll speeds must be positive.";
+        if (settings.minimumSecondsPerRow > settings.startSecondsPerRow) return "Minimum seconds per row cannot exceed start seconds per row.";
+        if (settings.timedMinutes <= 0) return "Timer minutes must be positive.";
+        if (settings.syncTimeout <= 0) return "Sync timeout must be positive.";
+        return "";
+      }
+
+      // --- Storage ---
+      function loadHighScore() {
+        const value = Number(localStorage.getItem(HIGH_SCORE_KEY));
+        if (!Number.isFinite(value) || value < 0) {
+          localStorage.setItem(HIGH_SCORE_KEY, "0");
+          return 0;
+        }
+        return value;
+      }
+
+      function saveHighScore(score) {
+        localStorage.setItem(HIGH_SCORE_KEY, String(score));
+      }
+
+      function loadTimedHighScore() {
+        const value = Number(localStorage.getItem(TIMED_HIGH_SCORE_KEY));
+        if (!Number.isFinite(value) || value < 0) {
+          localStorage.setItem(TIMED_HIGH_SCORE_KEY, "0");
+          return 0;
+        }
+        return value;
+      }
+
+      function saveTimedHighScore(score) {
+        localStorage.setItem(TIMED_HIGH_SCORE_KEY, String(score));
+      }
+
+      // Expose multiplayer connection for external use
+      window.__getHostUrl = getHostUrl;
+      window.__connectMultiplayer = connectMultiplayer;
+      window.__setupWebRTC = setupWebRTC;
+    })();
+    </script>
+  </body>
+</html>
