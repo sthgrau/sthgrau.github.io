@@ -85,13 +85,8 @@
         pointer-events: none;
         width: 100%; position: absolute; top: 0;
       }
-      .ghost-row .ghost-cell {
-        width: var(--cell-size); height: var(--cell-size);
-        min-width: 0; min-height: 0; border: 0; padding: 0;
-        display: grid; place-items: center;
-        background: var(--hidden); color: #111827;
-        font-size: clamp(10px, calc(var(--cell-size) * 0.48), 18px);
-        font-weight: 800; line-height: 1;
+      .ghost-row .cell {
+        pointer-events: none;
       }
 
       .board {
@@ -164,10 +159,10 @@
         padding: 12px 14px; border-bottom: 1px solid var(--line);
       }
       .modal-header h1 { margin: 0; font-size: 18px; }
-      .settings-form { display: grid; gap: 8px; padding: 12px 14px; }
+      .settings-form { display: grid; gap: 8px; padding: 12px 14px; max-width: 100%; overflow-x: hidden; }
       .settings-form label {
-        display: grid; grid-template-columns: minmax(0, 1fr) 100px;
-        align-items: center; gap: 8px; color: var(--muted); font-size: 13px;
+        display: grid; grid-template-columns: minmax(0, 1fr) minmax(80px, auto);
+        align-items: center; gap: 6px; color: var(--muted); font-size: 13px;
       }
       .settings-form label.full-width {
         grid-template-columns: 1fr;
@@ -195,12 +190,21 @@
       }
       .modal-actions { justify-content: end; padding: 0 14px 12px; }
 
-      .loss-panel, .lockout-panel {
+      .loss-panel {
         width: 50vw; height: 50vh;
         min-width: 280px; min-height: 240px;
         display: grid; place-items: center; align-content: center;
         gap: 14px; background: #111827; color: #fff;
         border: 6px solid #ef4444;
+        box-shadow: 0 22px 70px rgba(0,0,0,0.38);
+        position: relative;
+      }
+      .lockout-panel {
+        width: 50vw; height: 50vh;
+        min-width: 280px; min-height: 240px;
+        display: grid; place-items: center; align-content: center;
+        gap: 14px; background: #111827; color: #fff;
+        border: 6px solid #2563eb;
         box-shadow: 0 22px 70px rgba(0,0,0,0.38);
       }
       .loss-title {
@@ -254,10 +258,10 @@
         transition: color 0.3s, background 0.3s;
       }
 
-      .settings-form fieldset:nth-child(odd) {
+      .settings-form .radio-group label:nth-child(odd) {
         background: #f5f5f5;
       }
-      .settings-form fieldset:nth-child(even) {
+      .settings-form .radio-group label:nth-child(even) {
         background: #ffffff;
       }
       .settings-form .radio-group {
@@ -546,14 +550,7 @@
             els.settingsInputs.columnCount.disabled = radio.value !== "fixed";
           });
         });
-        // First row clearance pause field visibility
-        function updatePauseFields() {
-          const enabled = els.settingsInputs.firstRowClearancePause.checked;
-          els.settingsInputs.firstRowClearancePauseDuration.disabled = !enabled;
-          els.settingsInputs.standardPreScrollDelay.disabled = enabled;
-        }
-        els.settingsInputs.firstRowClearancePause.addEventListener("change", updatePauseFields);
-        updatePauseFields();
+        // Both delay fields are always editable
       }
 
       function bindEvents() {
@@ -842,8 +839,11 @@
       }
 
       function updateMultiIndicatorByState() {
+        const mpEnabled = game && game.settings && game.settings.multiplayerEnabled;
+        const connected = mp && mp.dataChannel && mp.dataChannel.readyState === "open";
+        els.multiIndicator.classList.toggle("hidden", !mpEnabled && !connected);
         if (!mp) { updateMultiIndicator("black"); return; }
-        if (!mp.dataChannel || mp.dataChannel.readyState !== "open") {
+        if (!connected) {
           updateMultiIndicator("black"); return;
         }
         if (mp.mode === "sync") {
@@ -953,7 +953,7 @@
         els.connectStatus.textContent = "";
         if (mode === "host") {
           els.connectHostUrl.value = "Generating invite link...";
-          els.connectRemoteUrl.disabled = true;
+          els.connectRemoteUrl.readOnly = true;
           els.connectSubmit.disabled = true;
           const pollUrl = setInterval(() => {
             const url = getHostUrl();
@@ -964,13 +964,13 @@
           }, 200);
         } else if (mode === "connect") {
           els.connectHostUrl.value = "";
-          els.connectRemoteUrl.disabled = false;
+          els.connectRemoteUrl.readOnly = false;
           els.connectSubmit.disabled = false;
           setupWebRTC(false);
         } else {
           // status mode
           els.connectHostUrl.value = getHostUrl() || "Connected";
-          els.connectRemoteUrl.disabled = true;
+          els.connectRemoteUrl.readOnly = true;
           els.connectSubmit.disabled = true;
         }
       }
@@ -979,6 +979,7 @@
       function togglePause() {
         if (!game || game.scrollState === "pausedForLoss") return;
         game.isPaused = !game.isPaused;
+        game._lastPauseToggle = performance.now();
         if (game.isPaused) {
           els.pauseButton.textContent = "Unpause";
           els.pauseOverlay.classList.remove("hidden");
@@ -1010,6 +1011,8 @@
       function handleBodyClick() {
         if (!game || !game.isPaused) return;
         if (game.scrollState === "pausedForLoss") return;
+        // Ignore clicks within 200ms of a pause toggle to prevent immediate un-pause
+        if (game._lastPauseToggle && performance.now() - game._lastPauseToggle < 200) return;
         game.isPaused = false;
         els.pauseButton.textContent = "Pause";
         els.pauseOverlay.classList.add("hidden");
@@ -1567,6 +1570,8 @@
       // --- Scroll ---
       function checkScrollUnlock() {
         if (game.scrollState !== "locked") return;
+        // Must wait for first click before unlocking scroll
+        if (game.firstClickPending) return;
         const firstRow = game.rows[0];
         const mines = firstRow.cells.filter((cell) => cell.hasMine);
         const hasBadFlag = firstRow.cells.some((cell) => cell.isFlagged && !cell.hasMine);
@@ -1663,10 +1668,11 @@
         for (let c = 0; c < newRow.cells.length; c += 1) {
           const cell = newRow.cells[c];
           if (cell.isRevealed || cell.isFlagged) continue;
-          // Check if any neighbor in the row above is revealed and empty
+          // Check if any neighbor in the row above is revealed (any count)
+          // This simulates a chord on every cleared cell in the row above
           for (let dc = -1; dc <= 1; dc += 1) {
             const aboveCell = rowAbove.cells[c + dc];
-            if (aboveCell && aboveCell.isRevealed && aboveCell.neighborMineCount === 0) {
+            if (aboveCell && aboveCell.isRevealed) {
               cell.isRevealed = true;
               break;
             }
@@ -1707,7 +1713,7 @@
         for (let c = 0; c < row.cells.length; c += 1) {
           const cell = row.cells[c];
           const div = document.createElement("div");
-          div.className = "ghost-cell";
+          div.className = "cell";
           if (cell.isFlagged) div.style.background = "var(--flag)";
           else if (cell.isRevealed) div.style.background = "var(--revealed)";
           else if (cell.hasMine) div.style.background = "var(--hidden)";
@@ -2031,11 +2037,11 @@
       // --- Settings ---
       function resetDefaults() {
         const defaults = { ...DEFAULT_SETTINGS };
-        // Apply defaults to current game
         if (game) {
           game.settings = sanitizeSettings(defaults);
           saveSettingsIfChanged(game.settings);
         }
+        fillSettingsForm();
         closeSettings();
         initNewGame(defaults);
       }
