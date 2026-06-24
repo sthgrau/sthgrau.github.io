@@ -78,17 +78,20 @@
       }
 
       .ghost-row {
-        display: flex; gap: 1px; opacity: 0.4;
-        justify-content: center; pointer-events: none;
+        display: grid;
+        grid-auto-rows: var(--cell-size);
+        gap: 1px;
+        opacity: 0.4;
+        pointer-events: none;
         width: 100%; position: absolute; top: 0;
       }
       .ghost-row .ghost-cell {
-        background: var(--hidden); min-width: 0; min-height: 0;
-        border: 0; padding: 0;
+        width: var(--cell-size); height: var(--cell-size);
+        min-width: 0; min-height: 0; border: 0; padding: 0;
         display: grid; place-items: center;
-        font-size: clamp(8px, calc(var(--cell-size) * 0.4), 14px);
+        background: var(--hidden); color: #111827;
+        font-size: clamp(10px, calc(var(--cell-size) * 0.48), 18px);
         font-weight: 800; line-height: 1;
-        color: #111827;
       }
 
       .board {
@@ -251,11 +254,32 @@
         transition: color 0.3s, background 0.3s;
       }
 
+      .settings-form fieldset:nth-child(odd) {
+        background: #f5f5f5;
+      }
+      .settings-form fieldset:nth-child(even) {
+        background: #ffffff;
+      }
+      .settings-form .radio-group {
+        display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+      }
+      @media (min-width: 768px) {
+        .settings-form .radio-group {
+          flex-wrap: nowrap;
+        }
+      }
+
       @media (max-width: 760px) {
         body { overflow: auto; }
         .top-bar { position: sticky; align-items: start; }
         .game-shell { min-width: 720px; }
         .cell { min-width: 28px; min-height: 28px; }
+      }
+
+      @media (max-width: 480px) {
+        .game-shell { min-width: 0; padding: 62px 2px 2px; }
+        .board-wrap { padding: 0; }
+        .board { margin-left: 1px; margin-right: 1px; }
       }
     </style>
   </head>
@@ -272,8 +296,8 @@
       </div>
       <div class="top-actions">
         <button type="button" id="pause-button" class="command-button secondary">Pause</button>
-        <button type="button" id="host-button" class="command-button hidden" style="background:#15803d;color:#fff">Host</button>
-        <button type="button" id="connect-button" class="command-button secondary hidden">Connect</button>
+        <button type="button" id="multiplayer-button" class="command-button secondary hidden" style="background:#15803d;color:#fff">Multiplayer</button>
+        <button type="button" id="finish-game-button" class="command-button hidden" style="background:#dc2626;color:#fff">Finish Game</button>
         <button type="button" id="new-game-button" class="command-button">New</button>
         <button type="button" id="settings-button" class="command-button">Settings</button>
       </div>
@@ -293,8 +317,12 @@
 
     <div id="loss-overlay" class="loss-overlay hidden" aria-live="assertive" aria-hidden="true">
       <div class="loss-panel">
-        <div class="loss-title">Boom</div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <div class="loss-title">Boom</div>
+          <button type="button" id="loss-close" class="command-button secondary" style="position:absolute;top:8px;right:8px;min-width:32px;min-height:32px;padding:0;font-size:16px;border-color:#ef4444;color:#ef4444;background:transparent">x</button>
+        </div>
         <div id="loss-count" class="loss-count">10</div>
+        <button type="button" id="loss-new-game" class="command-button" style="background:#ef4444;color:#fff;font-size:18px;padding:8px 20px">Start New Game</button>
       </div>
     </div>
 
@@ -340,6 +368,9 @@
           <h1 id="settings-title">Settings</h1>
           <button type="button" id="settings-close" class="icon-button" aria-label="Close settings">x</button>
         </header>
+        <div style="padding:8px 14px 0;display:flex;justify-content:flex-end">
+          <button type="button" id="reset-defaults" class="command-button" style="background:#dc2626;color:#fff;font-size:12px">Reset Defaults</button>
+        </div>
         <form id="settings-form" class="settings-form">
           <fieldset>
             <legend>Mine &amp; Scroll</legend>
@@ -369,7 +400,9 @@
           </fieldset>
           <fieldset>
             <legend>Game Start</legend>
-            <label class="full-width"><label><input type="checkbox" name="firstRowPaused" id="first-row-paused"> First row starts paused</label></label>
+            <label class="full-width"><label><input type="checkbox" name="firstRowClearancePause" id="first-row-clearance-pause" checked> First row clearance pause</label></label>
+            <label><span>Clearance pause (s)</span><input id="first-row-clearance-duration" name="firstRowClearancePauseDuration" type="number" min="1" max="60" step="1" value="3"></label>
+            <label><span>Standard delay (s)</span><input id="standard-pre-scroll-delay" name="standardPreScrollDelay" type="number" min="1" max="120" step="1" value="10"></label>
           </fieldset>
           <fieldset>
             <legend>Timed Mode</legend>
@@ -411,16 +444,18 @@
       const VISIBLE_ROWS = 20;
       
       const DEFAULT_SETTINGS = {
-        startMinePercent: 5,
+        startMinePercent: 7,
         additionalMinePercentPerRow: 0.1,
         maximumMinePercent: 20,
-        startSecondsPerRow: 10,
+        startSecondsPerRow: 6,
         speedDeltaSecondsPerRowScore: 0.1,
         minimumSecondsPerRow: 1,
         buttonSize: "medium",
         columnMode: "max",
         columnCount: 30,
-        firstRowPaused: false,
+        firstRowClearancePause: true,
+        firstRowClearancePauseDuration: 3,
+        standardPreScrollDelay: 10,
         timedEnabled: false,
         timedMinutes: 5,
         multiplayerEnabled: false,
@@ -459,9 +494,9 @@
         els.minesPerMinute = document.getElementById("mines-per-minute");
         els.scrollStatus = document.getElementById("scroll-status");
         els.pauseButton = document.getElementById("pause-button");
-        els.hostButton = document.getElementById("host-button");
-        els.connectButton = document.getElementById("connect-button");
+        els.multiplayerButton = document.getElementById("multiplayer-button");
         els.newGame = document.getElementById("new-game-button");
+        els.finishGame = document.getElementById("finish-game-button");
         els.settingsButton = document.getElementById("settings-button");
         els.connectDialog = document.getElementById("connect-dialog");
         els.connectClose = document.getElementById("connect-close");
@@ -495,7 +530,9 @@
           buttonSizeRadios: document.querySelectorAll('input[name="buttonSize"]'),
           columnModeRadios: document.querySelectorAll('input[name="columnMode"]'),
           columnCount: document.getElementById("column-count-input"),
-          firstRowPaused: document.getElementById("first-row-paused"),
+          firstRowClearancePause: document.getElementById("first-row-clearance-pause"),
+          firstRowClearancePauseDuration: document.getElementById("first-row-clearance-duration"),
+          standardPreScrollDelay: document.getElementById("standard-pre-scroll-delay"),
           timedEnabled: document.getElementById("timed-enabled"),
           timedMinutes: document.getElementById("timed-minutes"),
           multiplayerEnabled: document.getElementById("multiplayer-enabled"),
@@ -509,17 +546,27 @@
             els.settingsInputs.columnCount.disabled = radio.value !== "fixed";
           });
         });
+        // First row clearance pause field visibility
+        function updatePauseFields() {
+          const enabled = els.settingsInputs.firstRowClearancePause.checked;
+          els.settingsInputs.firstRowClearancePauseDuration.disabled = !enabled;
+          els.settingsInputs.standardPreScrollDelay.disabled = enabled;
+        }
+        els.settingsInputs.firstRowClearancePause.addEventListener("change", updatePauseFields);
+        updatePauseFields();
       }
 
       function bindEvents() {
         els.pauseButton.addEventListener("click", togglePause);
-        els.hostButton.addEventListener("click", onHost);
-        els.connectButton.addEventListener("click", () => openConnectDialog("connect"));
+        els.multiplayerButton.addEventListener("click", openMultiplayerDialog);
         els.newGame.addEventListener("click", () => initNewGame());
+        els.finishGame.addEventListener("click", finishGame);
         els.settingsButton.addEventListener("click", openSettings);
         els.settingsClose.addEventListener("click", closeSettings);
         els.settingsCancel.addEventListener("click", closeSettings);
         els.settingsForm.addEventListener("submit", applySettings);
+        els.resetDefaults = document.getElementById("reset-defaults");
+        els.resetDefaults.addEventListener("click", resetDefaults);
         els.connectClose.addEventListener("click", closeConnectDialog);
         els.connectDone.addEventListener("click", closeConnectDialog);
         els.connectCopyUrl.addEventListener("click", copyHostUrl);
@@ -528,6 +575,14 @@
         els.board.addEventListener("contextmenu", handleRightClick);
         els.board.addEventListener("auxclick", handleAuxClick);
         els.board.addEventListener("mousedown", trackMouseDown);
+        document.addEventListener("click", handleBodyClick);
+        els.lossClose = document.getElementById("loss-close");
+        els.lossNewGame = document.getElementById("loss-new-game");
+        els.lossClose.addEventListener("click", closeLossOverlay);
+        els.lossNewGame.addEventListener("click", () => {
+          if (lossTimerId) { clearInterval(lossTimerId); lossTimerId = null; }
+          initNewGame();
+        });
       }
 
       // --- Settings persistence ---
@@ -834,25 +889,7 @@
       }
 
       function openConnectDialog(mode) {
-        els.connectStatus.textContent = "";
-        if (mode === "host") {
-          els.connectHostUrl.value = "Generating invite link...";
-          els.connectRemoteUrl.disabled = true;
-          els.connectSubmit.disabled = true;
-          // Wait for local description then update URL
-          const pollUrl = setInterval(() => {
-            const url = getHostUrl();
-            if (url) {
-              els.connectHostUrl.value = url;
-              clearInterval(pollUrl);
-            }
-          }, 200);
-        } else {
-          els.connectHostUrl.value = "";
-          els.connectRemoteUrl.disabled = false;
-          els.connectSubmit.disabled = false;
-          setupWebRTC(false);
-        }
+        updateConnectDialog(mode);
         els.connectDialog.classList.remove("hidden");
         els.connectDialog.setAttribute("aria-hidden", "false");
       }
@@ -882,11 +919,60 @@
         connectMultiplayer(url);
       }
 
+      function openMultiplayerDialog() {
+        const connected = mp && mp.dataChannel && mp.dataChannel.readyState === "open";
+        if (connected) {
+          // If already connected, show status
+          els.connectHostUrl.value = getHostUrl() || "Connected";
+          openConnectDialog("status");
+          return;
+        }
+        if (mp && mp.role === "host") {
+          openConnectDialog("host");
+        } else if (mp && mp.role === "connecting") {
+          openConnectDialog("connect");
+        } else {
+          // Not yet set up - start as host by default, also offer connect option
+          setupWebRTC(true);
+          openConnectDialog("host");
+        }
+      }
+
       function updateMultiplayerButtons() {
         const show = game && game.settings && game.settings.multiplayerEnabled;
         const connected = mp && mp.dataChannel && mp.dataChannel.readyState === "open";
-        els.hostButton.classList.toggle("hidden", !show || connected);
-        els.connectButton.classList.toggle("hidden", !show || connected);
+        els.multiplayerButton.classList.toggle("hidden", !show);
+        if (connected) {
+          els.multiplayerButton.textContent = "Multiplayer \u{1F517}";
+        } else {
+          els.multiplayerButton.textContent = "Multiplayer";
+        }
+      }
+
+      function updateConnectDialog(mode) {
+        els.connectStatus.textContent = "";
+        if (mode === "host") {
+          els.connectHostUrl.value = "Generating invite link...";
+          els.connectRemoteUrl.disabled = true;
+          els.connectSubmit.disabled = true;
+          const pollUrl = setInterval(() => {
+            const url = getHostUrl();
+            if (url) {
+              els.connectHostUrl.value = url;
+              clearInterval(pollUrl);
+            }
+          }, 200);
+        } else if (mode === "connect") {
+          els.connectHostUrl.value = "";
+          els.connectRemoteUrl.disabled = false;
+          els.connectSubmit.disabled = false;
+          setupWebRTC(false);
+        } else {
+          // status mode
+          els.connectHostUrl.value = getHostUrl() || "Connected";
+          els.connectRemoteUrl.disabled = true;
+          els.connectSubmit.disabled = true;
+        }
       }
 
       // --- Pause ---
@@ -902,6 +988,32 @@
           els.pauseOverlay.classList.add("hidden");
           els.pauseOverlay.setAttribute("aria-hidden", "true");
         }
+      }
+
+      function finishGame() {
+        if (!game || !game.timer || game.timer.isExpired) return;
+        game.finishGameRequested = true;
+        game.timer.isExpired = true;
+        game.timer.isRunning = false;
+        game.scrollState = "pausedForLoss";
+        startTimedLockout();
+      }
+
+      function closeLossOverlay() {
+        game.lossCountdownClosed = true;
+        if (lossTimerId) { clearInterval(lossTimerId); lossTimerId = null; }
+        els.lossOverlay.classList.add("hidden");
+        els.lossOverlay.setAttribute("aria-hidden", "true");
+        render();
+      }
+
+      function handleBodyClick() {
+        if (!game || !game.isPaused) return;
+        if (game.scrollState === "pausedForLoss") return;
+        game.isPaused = false;
+        els.pauseButton.textContent = "Pause";
+        els.pauseOverlay.classList.add("hidden");
+        els.pauseOverlay.setAttribute("aria-hidden", "true");
       }
 
       // --- Lockout ---
@@ -970,6 +1082,11 @@
           lastScrollStepAt: null,
           suppressContextMenuUntil: 0,
           lossCountdown: null,
+          lossCountdownClosed: false,
+          lossCountdownNewGame: false,
+          lossDisplayState: "none",
+          lossClickedCellId: null,
+          finishGameRequested: false,
           lossReason: null,
           settings,
           isPaused: false,
@@ -997,6 +1114,7 @@
           game.nextRowNumber += 1;
         }
         recalculateAllNeighborCounts();
+        game.lossDisplayState = "none";
         els.lossOverlay.classList.add("hidden");
         els.lossOverlay.setAttribute("aria-hidden", "true");
         els.lockoutOverlay.classList.add("hidden");
@@ -1009,14 +1127,8 @@
         updateMultiIndicatorByState();
         updateMultiplayerButtons();
 
-        // First-row-pause: if enabled, start paused
-        if (settings.firstRowPaused) {
-          game.isPaused = true;
-          els.pauseButton.textContent = "Unpause";
-          els.pauseOverlay.classList.remove("hidden");
-          els.pauseOverlay.setAttribute("aria-hidden", "false");
-          game._firstRowPauseActive = true;
-        }
+        // First-row-clearance-pause: pause starts after first click, not before
+        // (No longer start paused - the pause happens after first click in checkScrollUnlock logic)
 
         setBoardOffset(0);
         render();
@@ -1071,15 +1183,6 @@
 
         // Check top-row unfound mine state (must run even when paused)
         checkTopRowUnfound();
-
-        // Handle first-row-pause auto-unpause
-        if (game._firstRowPauseActive && game.scrollState !== "locked") {
-          game._firstRowPauseActive = false;
-          game.isPaused = false;
-          els.pauseButton.textContent = "Pause";
-          els.pauseOverlay.classList.add("hidden");
-          els.pauseOverlay.setAttribute("aria-hidden", "true");
-        }
 
         if (game.isPaused) return;
 
@@ -1468,7 +1571,9 @@
         const mines = firstRow.cells.filter((cell) => cell.hasMine);
         const hasBadFlag = firstRow.cells.some((cell) => cell.isFlagged && !cell.hasMine);
         if (!hasBadFlag && mines.every((cell) => cell.isFlagged && cell.isGoodFlag)) {
-          const delay = game.settings.firstRowPaused ? 3000 : 10000;
+          const delay = game.settings.firstRowClearancePause
+            ? (game.settings.firstRowClearancePauseDuration || 3) * 1000
+            : (game.settings.standardPreScrollDelay || 10) * 1000;
           game.scrollState = "delay";
           game.scrollUnlockStartedAt = performance.now();
           game._unlockDelayMs = delay;
@@ -1597,17 +1702,18 @@
         els.ghostRow.classList.remove("hidden");
         els.ghostRow.innerHTML = "";
         const row = game.lastRemovedRow;
+        const cols = getCols();
+        els.ghostRow.style.gridTemplateColumns = `repeat(${cols}, var(--cell-size))`;
         for (let c = 0; c < row.cells.length; c += 1) {
           const cell = row.cells[c];
           const div = document.createElement("div");
           div.className = "ghost-cell";
-          div.style.width = "var(--cell-size)";
-          div.style.height = "var(--cell-size)";
           if (cell.isFlagged) div.style.background = "var(--flag)";
           else if (cell.isRevealed) div.style.background = "var(--revealed)";
           else if (cell.hasMine) div.style.background = "var(--hidden)";
-          if (cell.isFlagged) div.textContent = "F";
+          if (cell.isFlagged) div.textContent = "\u{1F6A9}";
           else if (cell.isRevealed && cell.neighborMineCount > 0) div.textContent = String(cell.neighborMineCount);
+          else if (cell.isRevealed && cell.neighborMineCount === 0) div.style.color = "transparent";
           els.ghostRow.appendChild(div);
         }
       }
@@ -1616,33 +1722,104 @@
       function startLossSequence() {
         if (game.scrollState === "pausedForLoss") return;
 
-        // Loss not due to top row unfound mine: scroll up to count scores
-        if (game.lossReason !== "topRowUnfound") {
-          performLossScrollUp();
-        }
-
-        game.scrollState = "pausedForLoss";
-        game.lossCountdown = 10;
-
-        if (game.lossReason !== "chordBadFlag") {
-          playExplosion();
-        }
-
-        els.lossCount.textContent = String(game.lossCountdown);
-        els.lossOverlay.classList.remove("hidden");
-        els.lossOverlay.setAttribute("aria-hidden", "false");
-
         // Cancel pause overlay
         els.pauseOverlay.classList.add("hidden");
         els.pauseOverlay.setAttribute("aria-hidden", "true");
+
+        // Stop scroll tick
+        game.scrollState = "pausedForLoss";
 
         // Send loss to multiplayer
         if (mp && mp.dataChannel && mp.dataChannel.readyState === "open") {
           sendDelta({ type: "loss" });
         }
 
+        // Step 1: Loss scroll-up (unless top-row unfound)
+        if (game.lossReason !== "topRowUnfound") {
+          game.lossDisplayState = "scrolling";
+          performLossScrollUp(() => {
+            // Step 2: After scroll-up, show loss display with emoji
+            showLossDisplay();
+          });
+        } else {
+          showLossDisplay();
+        }
+      }
+
+      function performLossScrollUp(onComplete) {
+        // Quickly iterate upward through off-screen rows that scrolled off safely
+        // and add +1 Row Score for each cleared row.
+        // Stop when we reach the unfound mine or clicked mine location.
+        // We simulate scrolling up by iterating through game state rather than
+        // actual animation, then call onComplete.
+
+        // Count how many completed rows we already scored
+        // Rows that scrolled off safely already incremented rowScore via advanceOneRow.
+        // The spec says: find rows above visible area with an unfound mine or
+        // the clicked mine, adding +1 per cleared row.
+        // Since rowScore already counts cleared rows, we look at remaining rows
+        // in the visible area that have all mines correctly flagged.
+        // If the top row has all mines flagged, it counts as a completed row.
+
+        let extraScore = 0;
+        for (let r = 0; r < game.rows.length; r += 1) {
+          const row = game.rows[r];
+          const allMinesFlagged = row.cells.every(c => !c.hasMine || c.isFlagged);
+          const noBadFlags = row.cells.every(c => !c.isFlagged || c.hasMine);
+          if (allMinesFlagged && noBadFlags) {
+            extraScore += 1;
+          } else {
+            // Found the row with the problem - stop here
+            break;
+          }
+        }
+
+        if (extraScore > 0) {
+          game.rowScore += extraScore;
+          if (game.rowScore > game.highScore) {
+            game.highScore = game.rowScore;
+            saveHighScore(game.highScore);
+          }
+        }
+
+        // Brief delay to let player see the score change, then proceed
+        setTimeout(onComplete, 300);
+      }
+
+      function showLossDisplay() {
+        // Clear all flags
+        for (let r = 0; r < game.rows.length; r += 1) {
+          for (let c = 0; c < game.rows[r].cells.length; c += 1) {
+            const cell = game.rows[r].cells[c];
+            cell.isFlagged = false;
+            cell.isGoodFlag = false;
+          }
+        }
+
+        game.lossDisplayState = "revealing";
+
+        // Play explosion sound (unless chordBadFlag which already played it)
+        if (game.lossReason !== "chordBadFlag") {
+          playExplosion();
+        }
+
+        render();
         renderTopBar();
+
+        // Step 3: Show countdown overlay with buttons
+        game.lossCountdown = 10;
+        game.lossCountdownClosed = false;
+        game.lossCountdownNewGame = false;
+        els.lossCount.textContent = String(game.lossCountdown);
+        els.lossOverlay.classList.remove("hidden");
+        els.lossOverlay.setAttribute("aria-hidden", "false");
+
         lossTimerId = setInterval(() => {
+          if (game.lossCountdownClosed || game.lossCountdownNewGame) {
+            clearInterval(lossTimerId);
+            lossTimerId = null;
+            return;
+          }
           game.lossCountdown -= 1;
           if (game.lossCountdown <= 0) {
             initNewGame();
@@ -1650,24 +1827,6 @@
           }
           els.lossCount.textContent = String(game.lossCountdown);
         }, 1000);
-      }
-
-      function performLossScrollUp() {
-        // Count unscored rows that scrolled off safely
-        // We track all rows that were completed (all mines marked)
-        // by looking at the removed rows history. Since we only keep lastRemovedRow,
-        // we need to count from the rowScore offset.
-        // Actually, rows that scrolled off safely already incremented rowScore.
-        // This function handles the case where the loss happens not at the top row.
-        // In this implementation, rowScore already tracks completed rows.
-        // The bugfix says: scroll up the board until it finds an unfound mine
-        // and count each finished line into the row score.
-        // This is already handled by advanceOneRow which only increments score
-        // when all mines are marked.
-        // If we lost due to clicking a mine or bad chord, we've already scored
-        // all rows that scrolled off safely.
-        // If the top row has unfound mines, the game pauses (handled above).
-        // So this is a no-op placeholder that documents the behavior.
       }
 
       function playExplosion() {
@@ -1806,6 +1965,10 @@
         els.scrollStatus.textContent = getStatusText();
         updateMultiIndicatorByState();
         updateTopRowTimerVisibility();
+
+        // Finish Game button visibility
+        const timedActive = game.settings && game.settings.timedEnabled;
+        els.finishGame.classList.toggle("hidden", !timedActive);
       }
 
       function getStatusText() {
@@ -1842,9 +2005,17 @@
       }
 
       function getCellText(cell) {
-        if (cell.isFlagged) return "F";
+        // Loss display mode: show emoji on all cells
+        if (game && game.lossDisplayState === "revealing") {
+          if (cell.triggered) return "\u{1F4A5}";
+          if (cell.hasMine) return "\u{1F4A3}";
+          if (cell.isRevealed && cell.neighborMineCount > 0) return String(cell.neighborMineCount);
+          return "";
+        }
+        // Normal display
+        if (cell.isFlagged) return "\u{1F6A9}";
         if (!cell.isRevealed && !cell.triggered) return "";
-        if (cell.triggered) return "X";
+        if (cell.triggered) return "\u{1F4A5}";
         if (cell.neighborMineCount > 0) return String(cell.neighborMineCount);
         return "";
       }
@@ -1858,6 +2029,17 @@
       }
 
       // --- Settings ---
+      function resetDefaults() {
+        const defaults = { ...DEFAULT_SETTINGS };
+        // Apply defaults to current game
+        if (game) {
+          game.settings = sanitizeSettings(defaults);
+          saveSettingsIfChanged(game.settings);
+        }
+        closeSettings();
+        initNewGame(defaults);
+      }
+
       function openSettings() {
         fillSettingsForm();
         els.settingsError.textContent = "";
@@ -1882,7 +2064,9 @@
         els.settingsInputs.columnModeRadios.forEach(r => r.checked = r.value === settings.columnMode);
         els.settingsInputs.columnCount.value = settings.columnCount;
         els.settingsInputs.columnCount.disabled = settings.columnMode !== "fixed";
-        els.settingsInputs.firstRowPaused.checked = settings.firstRowPaused;
+        els.settingsInputs.firstRowClearancePause.checked = settings.firstRowClearancePause !== false;
+        els.settingsInputs.firstRowClearancePauseDuration.value = settings.firstRowClearancePauseDuration || 3;
+        els.settingsInputs.standardPreScrollDelay.value = settings.standardPreScrollDelay || 10;
         els.settingsInputs.timedEnabled.checked = settings.timedEnabled;
         els.settingsInputs.timedMinutes.value = settings.timedMinutes;
         els.settingsInputs.multiplayerEnabled.checked = settings.multiplayerEnabled;
@@ -1903,7 +2087,9 @@
           buttonSize: form.get("buttonSize") || "medium",
           columnMode: form.get("columnMode") || "max",
           columnCount: Number(form.get("columnCount")) || 30,
-          firstRowPaused: !!form.get("firstRowPaused"),
+          firstRowClearancePause: !!form.get("firstRowClearancePause"),
+          firstRowClearancePauseDuration: Number(form.get("firstRowClearancePauseDuration")) || 3,
+          standardPreScrollDelay: Number(form.get("standardPreScrollDelay")) || 10,
           timedEnabled: !!form.get("timedEnabled"),
           timedMinutes: Number(form.get("timedMinutes")) || 5,
           multiplayerEnabled: !!form.get("multiplayerEnabled"),
@@ -1935,7 +2121,9 @@
           buttonSize: settings.buttonSize || "medium",
           columnMode: settings.columnMode || "max",
           columnCount: Number(settings.columnCount) || 30,
-          firstRowPaused: !!settings.firstRowPaused,
+          firstRowClearancePause: settings.firstRowClearancePause !== false,
+          firstRowClearancePauseDuration: Number(settings.firstRowClearancePauseDuration) || 3,
+          standardPreScrollDelay: Number(settings.standardPreScrollDelay) || 10,
           timedEnabled: !!settings.timedEnabled,
           timedMinutes: Number(settings.timedMinutes) || 5,
           multiplayerEnabled: !!settings.multiplayerEnabled,
