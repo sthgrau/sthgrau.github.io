@@ -293,10 +293,14 @@
         <span>Row Score <strong id="row-score">0</strong></span>
         <span>High Score <strong id="high-score">0</strong></span>
         <span>Actions/min <strong id="actions-per-minute">0</strong></span>
-        <span id="multi-indicator" class="multi-indicator" style="color:var(--multi-black)">Multi</span>
         <span id="timer-display" class="hidden"><strong id="timer-value"></strong></span>
         <span id="mines-per-minute-display" class="hidden">Mines/min <strong id="mines-per-minute">0</strong></span>
         <span class="status" id="scroll-status">Flag row 1 mines</span>
+      </div>
+      <div id="indicators" style="display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600">
+        <span id="multi-indicator" class="multi-indicator" style="color:var(--multi-black)">Multi</span>
+        <span id="player-control" class="hidden" style="font-weight:900;font-size:14px"></span>
+        <span id="mobile-indicator" class="hidden" style="font-weight:600;font-size:12px;color:var(--muted)">Mobile</span>
       </div>
       <div class="top-actions">
         <button type="button" id="pause-button" class="command-button secondary">Pause</button>
@@ -423,7 +427,14 @@
               </div>
             </label>
             <label><span>Sync timeout (s)</span><input id="sync-timeout" name="syncTimeout" type="number" min="1" max="60" value="5"></label>
+            <label class="full-width"><label><input type="checkbox" name="multiplayerSimulatorEnabled" id="multiplayer-simulator-enabled"> Multiplayer simulator (console)</label></label>
           </fieldset>
+          <fieldset>
+            <legend>Mobile</legend>
+            <label class="full-width"><label><input type="checkbox" name="mobileRulesEnabled" id="mobile-rules-enabled"> Enable mobile rules</label></label>
+            <label><span>Long press (s)</span><input id="long-press-duration" name="longPressDuration" type="number" min="0.2" max="3.0" step="0.1" value="0.5"></label>
+          </fieldset>
+          <div style="margin-top:4px;font-size:11px;color:var(--muted);text-align:center">Version <span id="version-display"></span></div>
           <p id="settings-error" class="settings-error" aria-live="polite"></p>
           <footer class="modal-actions">
             <button type="button" id="settings-cancel" class="command-button secondary">Cancel</button>
@@ -440,6 +451,7 @@
     (function () {
       "use strict";
 
+      const APP_VERSION = "2026-06-28.1";
       const CHORD_WINDOW_MS = 50;
       const HIGH_SCORE_KEY = "scrolling-minesweeper-high-score";
       const TIMED_HIGH_SCORE_KEY = "scrolling-minesweeper-timed-high-score";
@@ -464,7 +476,10 @@
         timedMinutes: 5,
         multiplayerEnabled: false,
         multiplayerMode: "async",
-        syncTimeout: 5
+        syncTimeout: 5,
+        mobileRulesEnabled: false,
+        longPressDuration: 0.5,
+        multiplayerSimulatorEnabled: false
       };
 
       const els = {};
@@ -475,6 +490,10 @@
 
       // Multiplayer state
       let mp = null;
+
+      // Touch state
+      const _touchState = { startX: 0, startY: 0, startTime: 0, cellId: null, rowIndex: -1, colIndex: -1, longPressTimer: null, longPressFired: false, touchMoved: false };
+      const TOUCH_MOVE_THRESHOLD = 10;
 
       document.addEventListener("DOMContentLoaded", () => {
         bindElements();
@@ -492,6 +511,8 @@
         els.highScore = document.getElementById("high-score");
         els.actionsPerMinute = document.getElementById("actions-per-minute");
         els.multiIndicator = document.getElementById("multi-indicator");
+        els.playerControl = document.getElementById("player-control");
+        els.mobileIndicator = document.getElementById("mobile-indicator");
         els.timerDisplay = document.getElementById("timer-display");
         els.timerValue = document.getElementById("timer-value");
         els.mpmDisplay = document.getElementById("mines-per-minute-display");
@@ -514,6 +535,7 @@
         els.settingsForm = document.getElementById("settings-form");
         els.settingsClose = document.getElementById("settings-close");
         els.settingsCancel = document.getElementById("settings-cancel");
+        els.versionDisplay = document.getElementById("version-display");
         els.settingsError = document.getElementById("settings-error");
         els.lossOverlay = document.getElementById("loss-overlay");
         els.lossCount = document.getElementById("loss-count");
@@ -541,13 +563,35 @@
           timedMinutes: document.getElementById("timed-minutes"),
           multiplayerEnabled: document.getElementById("multiplayer-enabled"),
           multiplayerModeRadios: document.querySelectorAll('input[name="multiplayerMode"]'),
-          syncTimeout: document.getElementById("sync-timeout")
+          syncTimeout: document.getElementById("sync-timeout"),
+          mobileRulesEnabled: document.getElementById("mobile-rules-enabled"),
+          longPressDuration: document.getElementById("long-press-duration"),
+          multiplayerSimulatorEnabled: document.getElementById("multiplayer-simulator-enabled")
         };
 
         // Column mode toggle
         els.settingsInputs.columnModeRadios.forEach(radio => {
           radio.addEventListener("change", () => {
             els.settingsInputs.columnCount.disabled = radio.value !== "fixed";
+          });
+        });
+        // Button size change -> recompute columns in Max mode
+        els.settingsInputs.buttonSizeRadios.forEach(radio => {
+          radio.addEventListener("change", () => {
+            if (!game) return;
+            const mode = document.querySelector('input[name="columnMode"]:checked');
+            if (mode && mode.value === "max") {
+              const margin = 24;
+              const baseSize = 44;
+              const multiplier = radio.value === "small" ? 0.5 : radio.value === "large" ? 2 : 1;
+              const newCols = Math.max(5, Math.min(50, Math.floor((window.innerWidth - margin) / (baseSize * multiplier))));
+              game.settings.columnCount = newCols;
+              els.settingsInputs.columnCount.value = newCols;
+              if (game.settings.columnMode === "max") {
+                game.settings.columnCount = newCols;
+                render();
+              }
+            }
           });
         });
         // Both delay fields are always editable
@@ -572,6 +616,10 @@
         els.board.addEventListener("contextmenu", handleRightClick);
         els.board.addEventListener("auxclick", handleAuxClick);
         els.board.addEventListener("mousedown", trackMouseDown);
+        els.board.addEventListener("touchstart", handleTouchStart, { passive: false });
+        els.board.addEventListener("touchmove", handleTouchMove, { passive: false });
+        els.board.addEventListener("touchend", handleTouchEnd, { passive: false });
+        els.board.addEventListener("touchcancel", handleTouchCancel);
         document.addEventListener("click", handleBodyClick);
         els.lossClose = document.getElementById("loss-close");
         els.lossNewGame = document.getElementById("loss-new-game");
@@ -655,6 +703,46 @@
         mp = { pc: null, dataChannel: null, role: null, mode: settings.multiplayerMode };
         updateMultiIndicator("black");
         updateMultiplayerButtons();
+      }
+
+      function initSimulator(settings) {
+        // Simulator only activates when real multiplayer is off
+        if (settings.multiplayerSimulatorEnabled && !settings.multiplayerEnabled) {
+          mp = {
+            simulator: true,
+            role: "host",
+            mode: "sync",
+            myTurn: true,
+            dataChannel: { readyState: "open" },
+            pc: null
+          };
+          console.log("[Simulator] Enabled - local user is player 1 (host)");
+          updateMultiIndicator("green");
+          updateMultiplayerButtons();
+        } else {
+          if (mp && mp.simulator) {
+            mp = null;
+            updateMultiIndicator("black");
+            updateMultiplayerButtons();
+            console.log("[Simulator] Disabled");
+          }
+        }
+      }
+
+      function simulateRemoteClick(found, action) {
+        if (!found || !found.cell) return;
+        const cell = found.cell;
+        const delta = { type: "click", cellId: cell.id, action, losing: false };
+        if (action === "flag") {
+          delta.flagged = !cell.isFlagged;
+        }
+        console.log("[Simulator] Received:", JSON.stringify(delta));
+        handleRemoteDelta(delta);
+        if (mp) {
+          mp.myTurn = true;
+          updateMultiIndicatorByState();
+          console.log("[Simulator] Turn changed: player 1");
+        }
       }
 
       function tryWebTransport(isHost) {
@@ -751,7 +839,12 @@
       }
 
       function sendDelta(delta) {
-        if (!mp || !mp.dataChannel || mp.dataChannel.readyState !== "open") return;
+        if (!mp) return;
+        if (mp.simulator) {
+          console.log("[Simulator] Send:", JSON.stringify(delta));
+          return;
+        }
+        if (!mp.dataChannel || mp.dataChannel.readyState !== "open") return;
         // Dedup: skip if same as last sent
         const key = JSON.stringify(delta);
         if (mp._lastSent === key) return;
@@ -840,16 +933,35 @@
 
       function updateMultiIndicatorByState() {
         const mpEnabled = game && game.settings && game.settings.multiplayerEnabled;
+        const simEnabled = game && game.settings && game.settings.multiplayerSimulatorEnabled;
         const connected = mp && mp.dataChannel && mp.dataChannel.readyState === "open";
-        els.multiIndicator.classList.toggle("hidden", !mpEnabled && !connected);
+        const showMulti = mpEnabled || (simEnabled && mp && mp.simulator);
+        els.multiIndicator.classList.toggle("hidden", !showMulti);
         if (!mp) { updateMultiIndicator("black"); return; }
-        if (!connected) {
+        if (!connected && !mp.simulator) {
           updateMultiIndicator("black"); return;
         }
         if (mp.mode === "sync") {
           updateMultiIndicator(mp.myTurn ? "green" : "red");
         } else {
           updateMultiIndicator("green");
+        }
+
+        // Player control number: sync mode only (including simulator)
+        if (els.playerControl) {
+          if (mp && mp.mode === "sync" && (connected || mp.simulator)) {
+            els.playerControl.classList.remove("hidden");
+            els.playerControl.textContent = mp.role === "connecting" ? "2" : "1";
+            els.playerControl.style.color = mp.myTurn ? "var(--multi-green)" : "var(--multi-black)";
+          } else {
+            els.playerControl.classList.add("hidden");
+          }
+        }
+
+        // Mobile indicator
+        if (els.mobileIndicator) {
+          const mobileOn = game && game.settings && game.settings.mobileRulesEnabled;
+          els.mobileIndicator.classList.toggle("hidden", !mobileOn);
         }
       }
 
@@ -939,10 +1051,12 @@
       }
 
       function updateMultiplayerButtons() {
-        const show = game && game.settings && game.settings.multiplayerEnabled;
-        const connected = mp && mp.dataChannel && mp.dataChannel.readyState === "open";
+        const show = game && game.settings && (game.settings.multiplayerEnabled || game.settings.multiplayerSimulatorEnabled);
+        const realConnected = mp && !mp.simulator && mp.dataChannel && mp.dataChannel.readyState === "open";
         els.multiplayerButton.classList.toggle("hidden", !show);
-        if (connected) {
+        if (mp && mp.simulator) {
+          els.multiplayerButton.textContent = "Simulator";
+        } else if (realConnected) {
           els.multiplayerButton.textContent = "Multiplayer \u{1F517}";
         } else {
           els.multiplayerButton.textContent = "Multiplayer";
@@ -953,8 +1067,8 @@
         els.connectStatus.textContent = "";
         if (mode === "host") {
           els.connectHostUrl.value = "Generating invite link...";
-          els.connectRemoteUrl.readOnly = true;
-          els.connectSubmit.disabled = true;
+          els.connectRemoteUrl.readOnly = false;
+          els.connectSubmit.disabled = false;
           const pollUrl = setInterval(() => {
             const url = getHostUrl();
             if (url) {
@@ -970,8 +1084,8 @@
         } else {
           // status mode
           els.connectHostUrl.value = getHostUrl() || "Connected";
-          els.connectRemoteUrl.readOnly = true;
-          els.connectSubmit.disabled = true;
+          els.connectRemoteUrl.readOnly = false;
+          els.connectSubmit.disabled = false;
         }
       }
 
@@ -1071,6 +1185,7 @@
         const settings = sanitizeSettings(nextSettings || (game && game.settings) || DEFAULT_SETTINGS);
         saveSettingsIfChanged(settings);
         initMultiplayer(settings);
+        initSimulator(settings);
 
         const cols = getCols();
         game = {
@@ -1346,7 +1461,18 @@
       function handleLeftClick(event) {
         if (!game || game.scrollState === "pausedForLoss" || game.isPaused) return;
         // Multiplayer sync mode: check turn
-        if (mp && mp.mode === "sync" && !mp.myTurn) return;
+        if (mp && mp.mode === "sync" && !mp.myTurn) {
+          if (mp.simulator) {
+            // Simulator mode: this click is from player 2
+            const button = event.target.closest(".cell");
+            if (!button) return;
+            const found = findCellById(button.dataset.cellId);
+            if (!found) return;
+            simulateRemoteClick(found, "clear");
+            return;
+          }
+          return;
+        }
 
         const button = event.target.closest(".cell");
         if (!button) return;
@@ -1382,7 +1508,18 @@
 
       function handleRightClick(event) {
         if (!game || game.scrollState === "pausedForLoss" || game.isPaused) return;
-        if (mp && mp.mode === "sync" && !mp.myTurn) return;
+        if (mp && mp.mode === "sync" && !mp.myTurn) {
+          if (mp.simulator) {
+            const button = event.target.closest(".cell");
+            if (!button) return;
+            event.preventDefault();
+            const found = findCellById(button.dataset.cellId);
+            if (!found) return;
+            simulateRemoteClick(found, "flag");
+            return;
+          }
+          return;
+        }
 
         const button = event.target.closest(".cell");
         if (!button) return;
@@ -1441,10 +1578,145 @@
         }
       }
 
+      // --- Touch handlers ---
+      function handleTouchStart(event) {
+        if (!game || game.scrollState === "pausedForLoss" || game.isPaused) return;
+        const touch = event.touches[0];
+        const button = event.target.closest(".cell");
+        if (!button) return;
+        const found = findCellById(button.dataset.cellId);
+        if (!found) return;
+        if (game.settings.mobileRulesEnabled) {
+          event.preventDefault();
+        }
+
+        _touchState.startX = touch.clientX;
+        _touchState.startY = touch.clientY;
+        _touchState.startTime = performance.now();
+        _touchState.cellId = found.cell.id;
+        _touchState.rowIndex = found.rowIndex;
+        _touchState.colIndex = found.colIndex;
+        _touchState.touchMoved = false;
+        _touchState.longPressFired = false;
+
+        if (_touchState.longPressTimer) { clearTimeout(_touchState.longPressTimer); _touchState.longPressTimer = null; }
+
+        const mobileEnabled = game.settings.mobileRulesEnabled;
+        if (mobileEnabled && !found.cell.isRevealed && !found.cell.isFlagged) {
+          const duration = (game.settings.longPressDuration || 0.5) * 1000;
+          _touchState.longPressTimer = setTimeout(() => {
+            if (_touchState.touchMoved) return;
+            _touchState.longPressFired = true;
+            toggleFlagById(found.cell.id);
+          }, duration);
+        }
+      }
+
+      function handleTouchMove(event) {
+        if (!_touchState.startTime) return;
+        const touch = event.touches[0];
+        const dx = touch.clientX - _touchState.startX;
+        const dy = touch.clientY - _touchState.startY;
+        if (Math.abs(dx) > TOUCH_MOVE_THRESHOLD || Math.abs(dy) > TOUCH_MOVE_THRESHOLD) {
+          _touchState.touchMoved = true;
+          if (_touchState.longPressTimer) { clearTimeout(_touchState.longPressTimer); _touchState.longPressTimer = null; }
+        }
+      }
+
+      function handleTouchEnd(event) {
+        if (!_touchState.startTime) return;
+        if (_touchState.longPressTimer) { clearTimeout(_touchState.longPressTimer); _touchState.longPressTimer = null; }
+
+        const mobileEnabled = game && game.settings.mobileRulesEnabled;
+        if (!mobileEnabled) return; // Let mouse events handle it
+
+        if (_touchState.touchMoved) { resetTouchState(); return; }
+        if (_touchState.longPressFired) { resetTouchState(); return; }
+
+        event.preventDefault();
+
+        const cellId = _touchState.cellId;
+        const found = findCellById(cellId);
+        if (!found) { resetTouchState(); return; }
+
+        // Check turn for sync mode (simulator: route to simulateRemoteClick)
+        if (mp && mp.mode === "sync" && !mp.myTurn) {
+          if (mp.simulator) {
+            simulateRemoteClick(found, "clear");
+          }
+          resetTouchState();
+          return;
+        }
+
+        const cell = found.cell;
+        const duration = performance.now() - _touchState.startTime;
+        const threshold = (game.settings.longPressDuration || 0.5) * 1000;
+
+        if (duration < threshold) {
+          if (cell.isRevealed && cell.neighborMineCount > 0) {
+            resolveChord(found.rowIndex, found.colIndex);
+          } else if (!cell.isRevealed && !cell.isFlagged) {
+            const changed = clearCell(found.rowIndex, found.colIndex);
+            if (changed) {
+              recordAction();
+              if (mp && mp.dataChannel && mp.dataChannel.readyState === "open") {
+                sendDelta({ type: "click", cellId: cell.id, action: "clear", losing: false });
+                if (mp.mode === "sync") toggleTurn();
+              }
+              checkScrollUnlock();
+              if (game.timer && !game.timer.isRunning && !game.timer.isExpired) {
+                game.timer.startedAt = performance.now();
+                game.timer.isRunning = true;
+              }
+              render();
+            }
+          }
+        }
+        resetTouchState();
+      }
+
+      function handleTouchCancel() {
+        if (_touchState.longPressTimer) { clearTimeout(_touchState.longPressTimer); _touchState.longPressTimer = null; }
+        resetTouchState();
+      }
+
+      function toggleFlagById(cellId) {
+        if (!game) return;
+        const found = findCellById(cellId);
+        if (!found || found.cell.isRevealed) return;
+        // Simulator mode: if not player 1's turn, route as remote action
+        if (mp && mp.simulator && mp.mode === "sync" && !mp.myTurn) {
+          simulateRemoteClick(found, "flag");
+          return;
+        }
+        found.cell.isFlagged = !found.cell.isFlagged;
+        found.cell.isGoodFlag = found.cell.isFlagged && found.cell.hasMine;
+        recordAction();
+        if (mp && mp.dataChannel && mp.dataChannel.readyState === "open") {
+          sendDelta({ type: "click", cellId: found.cell.id, action: "flag", flagged: found.cell.isFlagged });
+          if (mp.mode === "sync") toggleTurn();
+        }
+        checkScrollUnlock();
+        render();
+      }
+
+      function resetTouchState() {
+        _touchState.startTime = 0;
+        _touchState.cellId = null;
+        _touchState.rowIndex = -1;
+        _touchState.colIndex = -1;
+        _touchState.touchMoved = false;
+        _touchState.longPressFired = false;
+      }
+
       function toggleTurn() {
         if (!mp || mp.mode !== "sync") return;
         mp.myTurn = !mp.myTurn;
-        sendDelta({ type: "turnChange", yourTurn: !mp.myTurn });
+        if (mp.simulator) {
+          console.log("[Simulator] Turn changed: player " + (mp.myTurn ? "1" : "2"));
+        } else {
+          sendDelta({ type: "turnChange", yourTurn: !mp.myTurn });
+        }
         updateMultiIndicatorByState();
 
         // Start timeout for turn reversion
@@ -1532,7 +1804,10 @@
       // --- Chording ---
       function resolveChord(rowIndex, colIndex) {
         if (!game || game.scrollState === "pausedForLoss" || game.isPaused) return;
-        if (mp && mp.mode === "sync" && !mp.myTurn) return;
+        if (mp && mp.mode === "sync" && !mp.myTurn) {
+          if (mp.simulator) return; // Don't chord as player 2 via normal click path
+          return;
+        }
         const cell = getCell(rowIndex, colIndex);
         if (!cell || !cell.isRevealed || cell.neighborMineCount <= 0) return;
         const neighbors = getNeighbors(rowIndex, colIndex);
@@ -2037,13 +2312,13 @@
       // --- Settings ---
       function resetDefaults() {
         const defaults = { ...DEFAULT_SETTINGS };
+        const sanitized = sanitizeSettings(defaults);
         if (game) {
-          game.settings = sanitizeSettings(defaults);
+          Object.assign(game.settings, sanitized);
           saveSettingsIfChanged(game.settings);
         }
         fillSettingsForm();
-        closeSettings();
-        initNewGame(defaults);
+        // Keep modal open, do NOT start a new game
       }
 
       function openSettings() {
@@ -2078,6 +2353,10 @@
         els.settingsInputs.multiplayerEnabled.checked = settings.multiplayerEnabled;
         els.settingsInputs.multiplayerModeRadios.forEach(r => r.checked = r.value === settings.multiplayerMode);
         els.settingsInputs.syncTimeout.value = settings.syncTimeout;
+        els.settingsInputs.multiplayerSimulatorEnabled.checked = !!settings.multiplayerSimulatorEnabled;
+        els.settingsInputs.mobileRulesEnabled.checked = !!settings.mobileRulesEnabled;
+        els.settingsInputs.longPressDuration.value = settings.longPressDuration != null ? settings.longPressDuration : 0.5;
+        if (els.versionDisplay) els.versionDisplay.textContent = APP_VERSION;
       }
 
       function applySettings(event) {
@@ -2100,7 +2379,10 @@
           timedMinutes: Number(form.get("timedMinutes")) || 5,
           multiplayerEnabled: !!form.get("multiplayerEnabled"),
           multiplayerMode: form.get("multiplayerMode") || "async",
-          syncTimeout: Number(form.get("syncTimeout")) || 5
+          syncTimeout: Number(form.get("syncTimeout")) || 5,
+          mobileRulesEnabled: !!form.get("mobileRulesEnabled"),
+          longPressDuration: Number(form.get("longPressDuration")) != null ? Number(form.get("longPressDuration")) : 0.5,
+          multiplayerSimulatorEnabled: !!form.get("multiplayerSimulatorEnabled")
         });
         const error = validateSettings(settings);
         if (error) {
@@ -2134,7 +2416,10 @@
           timedMinutes: Number(settings.timedMinutes) || 5,
           multiplayerEnabled: !!settings.multiplayerEnabled,
           multiplayerMode: settings.multiplayerMode || "async",
-          syncTimeout: Number(settings.syncTimeout) || 5
+          syncTimeout: Number(settings.syncTimeout) || 5,
+          mobileRulesEnabled: !!settings.mobileRulesEnabled,
+          longPressDuration: settings.longPressDuration != null ? Number(settings.longPressDuration) : 0.5,
+          multiplayerSimulatorEnabled: !!settings.multiplayerSimulatorEnabled
         };
       }
 
@@ -2150,6 +2435,7 @@
         if (settings.minimumSecondsPerRow > settings.startSecondsPerRow) return "Minimum seconds per row cannot exceed start seconds per row.";
         if (settings.timedMinutes <= 0) return "Timer minutes must be positive.";
         if (settings.syncTimeout <= 0) return "Sync timeout must be positive.";
+        if (settings.longPressDuration != null && (settings.longPressDuration < 0.2 || settings.longPressDuration > 3.0)) return "Long press duration must be between 0.2 and 3.0 seconds.";
         return "";
       }
 
