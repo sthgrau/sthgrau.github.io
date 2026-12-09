@@ -60,17 +60,17 @@ function showStuff(num) {
     for ( var i = 0; i < 64; i++ ) {
         var n = dd.slice(tn,tn+3);
         tn += 3;
-        var ti = Math.round(bits2Float32(parseInt(n,2),3)*8);
-        ns.push(rands[Math.round(bits2Float32(parseInt(n,2),3)*8)]);
+        var ti = Math.floor(bits2Float32(parseInt(n,2),3)*8);
+        ns.push(rands[Math.floor(bits2Float32(parseInt(n,2),3)*8)]);
         var l = dd.slice(tn,tn+5);
         tn += 5;
-        ls.push(rands[8+Math.round(bits2Float32(parseInt(l,2),5)*24)]);
+        ls.push(rands[8+Math.floor(bits2Float32(parseInt(l,2),5)*24)]);
         var L = dd.slice(tn,tn+5);
         tn += 5;
-        Ls.push(rands[32+Math.round(bits2Float32(parseInt(L,2),5)*24)]);
+        Ls.push(rands[32+Math.floor(bits2Float32(parseInt(L,2),5)*24)]);
         var s = dd.slice(tn,tn+3);
         tn += 3;
-        ss.push(rands[56+Math.round(bits2Float32(parseInt(n,2),3)*8)]);
+        ss.push(rands[56+Math.floor(bits2Float32(parseInt(s,2),3)*8)]);
     }
     for ( var rr = 0; rr < 16; rr++ ) {
         for ( var cc = 0; cc < 16; cc++ ) {
